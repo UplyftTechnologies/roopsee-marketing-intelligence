@@ -9,6 +9,7 @@ export const METRICS = {
   logins: { label: 'Logins', help: 'logins', fmt: num, kpi: 'logins', series: 'logins', kind: 'count', goodWhen: 'up' },
   people: { label: 'People', help: 'people', fmt: num, kpi: 'people', series: 'people', kind: 'count', goodWhen: 'up' },
   cart_rate: { label: 'Add-to-cart rate', help: 'cartRate', fmt: (v) => pct(v, 1), kpi: 'cart_rate', series: 'cart_rate', kind: 'rate', goodWhen: 'up' },
+  cart_sessions: { label: 'Add-to-cart sessions', help: 'cart', fmt: num, kpi: 'cart_sessions', series: 'carts', kind: 'count', goodWhen: 'up' },
   orders: { label: 'Orders', help: 'orders', fmt: num, kpi: 'orders', series: 'orders', kind: 'count', goodWhen: 'up' },
   revenue: { label: 'Revenue', help: 'revenue', fmt: inr, kpi: 'revenue', series: 'revenue', kind: 'count', goodWhen: 'up' },
   aov: { label: 'Avg. order value', help: 'aov', fmt: inr, kpi: 'aov', series: 'aov', kind: 'count', goodWhen: 'up' },

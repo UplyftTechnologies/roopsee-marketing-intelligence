@@ -3,7 +3,7 @@ import { inr, num, useApi, useFilters } from '../api'
 import { Card, Loading, Table } from '../ui'
 import { loginCols } from './Logins'
 import { METRICS } from '../metrics'
-import { Scorecard, ScorecardStrip } from '../components/Scorecard'
+import { TrafficScorecards } from '../components/Scorecard'
 import MetricChart from '../components/LazyMetricChart'
 import DataHealth from '../components/DataHealth'
 import { Attention, Working } from '../components/AlertsDigest'
@@ -38,15 +38,13 @@ export default function Home() {
   const prod = useApi('/basket')
   const lg = useApi('/logins', { summary: false, limit: 10 })
   const [metric, setMetric] = useState('sessions')
+  const [cartMetric, setCartMetric] = useState('cart_rate')
   return (
     <Loading state={ins}>
       {({ kpis, prev, insights }) => (
         <>
-          <ScorecardStrip className="home-metrics">
-            {CARDS.map((k) => (
-              <Scorecard key={k} metric={k} kpis={kpis} prev={prev} compare={f.compare} spark={ts.data?.current[METRICS[k].series]} active={metric === k} onClick={() => setMetric(k)} />
-            ))}
-          </ScorecardStrip>
+          <TrafficScorecards className="home-metrics" metrics={CARDS} selected={metric} onSelect={setMetric} cartMetric={cartMetric} onCartChange={setCartMetric}
+            kpis={kpis} prev={prev} compare={f.compare} current={ts.data?.current} />
           <RevenueSplit kpis={kpis} />
           <div className="grid g2">
             <Attention insights={insights} />

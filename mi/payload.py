@@ -24,16 +24,19 @@ READ_BY_PIPELINE = {"addressCity", "addressPincode", "addressState", "brand", "c
 
 # fields that are safe to drop: hidden in the UI and never read by the pipeline
 REMOVE = NOISE - READ_BY_PIPELINE - {"rawBody"}
+SEARCH_EVENTS = ("search_performed", "search_no_results_found", "shop_no_results_found")
+SEARCH_ID_FIELDS = {"analytics_event_id", "analytics_collector"}
 
 
-def slim(obj):
+def slim(obj, *, search_event=False):
     """The payload without the removable fields, at the top level and inside its `rawBody` copy."""
     if not isinstance(obj, dict):
         return obj
-    out = {k: v for k, v in obj.items() if k not in REMOVE}
+    remove = REMOVE - SEARCH_ID_FIELDS if search_event else REMOVE
+    out = {k: v for k, v in obj.items() if k not in remove}
     raw = out.get("rawBody")
     if isinstance(raw, dict):
-        out["rawBody"] = {k: v for k, v in raw.items() if k not in REMOVE}
+        out["rawBody"] = {k: v for k, v in raw.items() if k not in remove}
     return out
 
 

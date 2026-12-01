@@ -29,6 +29,7 @@ const Loyalty = lazy(() => import('./pages/Loyalty'))
 const Audiences = lazy(() => import('./pages/Audiences'))
 const Person = lazy(() => import('./pages/Person'))
 const SessionPage = lazy(() => import('./pages/SessionPage'))
+const Searches = lazy(() => import('./pages/Searches'))
 const Orders = lazy(() => import('./pages/Orders'))
 const OrderPage = lazy(() => import('./pages/OrderPage'))
 const MetaAds = lazy(() => import('./pages/MetaAds'))
@@ -54,6 +55,7 @@ const NAV = [
   ['loyalty', 'Retention & LTV', 'loop', 'Who comes back and what they are worth', Loyalty, 'Customers'],
   ['logins', 'Logins', 'login', 'Login activity and account sign-ups', Logins, 'Customers'],
   ['chats', 'Roop chats', 'chat', 'What shoppers ask Roop', Chats, 'Customers'],
+  ['searches', 'Searches', 'search', 'What shoppers searched for and what they found', Searches, 'Customers'],
   ['sessions', 'Sessions', 'list', 'Visits and their event timelines', Sessions, 'Diagnostics'],
   ['events', 'Events', 'pulse', 'Tracked events and their recorded fields', Events, 'Diagnostics'],
   ['painpoints', 'Pain points', 'alert', 'Where shoppers encountered problems', PainPoints, 'Diagnostics'],
@@ -241,6 +243,7 @@ export default function App() {
   const active = presets.find(([, f, t]) => f === from && t === to)?.[0]
   const rangeText = from && to ? (from === to ? fmt(from) : `${fmt(from)} – ${fmt(to)}`) : first ? `${fmt(first)} – ${fmt(last)}` : 'All time'
   const canCompare = !!(from && to)
+  const reportCompare = tab !== 'searches' && compare && canCompare
   const prevText = canCompare ? `${fmt(shift(from, -daysBetween(from, to)))} – ${fmt(shift(from, -1))}` : null
   const cur = [...NAV, ...EXTRA].find((n) => n[0] === tab) || NAV[0]
   const railActive = tab === 'person' ? 'users' : tab === 'session' ? 'sessions' : tab === 'order' ? 'orders' : tab
@@ -258,11 +261,11 @@ export default function App() {
   const tc = meta?.tracking_change
   useEffect(() => { try { setHideUpgrade(!!tc && localStorage.getItem('mi:hide-upgrade') === tc) } catch { /* ignore */ } }, [tc])
   const prevStart = canCompare ? shift(from, -daysBetween(from, to)) : null
-  const crossesUpgrade = !noDates && tc && ((from ? from < tc : first && first < tc) || (compare && prevStart && prevStart < tc))
+  const crossesUpgrade = !noDates && tc && ((from ? from < tc : first && first < tc) || (reportCompare && prevStart && prevStart < tc))
   const upgradeText = tc ? `Tracking was upgraded on ${fmt(tc)}. Session counts, bounce rate and session length from before that date are not comparable with after it.` : ''
 
-  const ctx = useMemo(() => ({ from, to, includeExcluded: !hideInternal, deviceType, deviceApplies, salesBasis, salesApplies, compare: compare && canCompare, tick, bump: () => setTick((x) => x + 1), meta, reloadMeta: loadMeta, go, back, backLabel: routeLabel(backTab), prefill, rangeText, prevText }),
-    [tab, backTab, from, to, hideInternal, deviceType, deviceApplies, salesBasis, salesApplies, compare, canCompare, tick, meta, prefill, rangeText, prevText])
+  const ctx = useMemo(() => ({ from, to, includeExcluded: !hideInternal, deviceType, deviceApplies, salesBasis, salesApplies, compare: reportCompare, tick, bump: () => setTick((x) => x + 1), meta, reloadMeta: loadMeta, go, back, backLabel: routeLabel(backTab), prefill, rangeText, prevText }),
+    [tab, backTab, from, to, hideInternal, deviceType, deviceApplies, salesBasis, salesApplies, reportCompare, tick, meta, prefill, rangeText, prevText])
   const activeFilters = [
     !hideInternal && ['All traffic', () => setHideInternal(true)],
     deviceApplies && deviceType && [DEVICE_OPTIONS.find(([key]) => key === deviceType)?.[1] || deviceType, () => setDeviceType('')],
@@ -337,7 +340,7 @@ export default function App() {
             </div>
             <div className="report-controls">
             {!noDates && (
-              <DatePicker presets={presets} active={active} from={from} to={to} rangeText={rangeText} prevText={prevText} compare={compare} setCompare={setCompare}
+              <DatePicker presets={presets} active={active} from={from} to={to} rangeText={rangeText} prevText={prevText} compare={compare} setCompare={tab === 'searches' ? undefined : setCompare}
                 setRange={(f, t) => { setFrom(f); setTo(t) }} first={first} last={last} canCompare={canCompare} note={crossesUpgrade ? upgradeText : null} />
             )}
             {showReportFilters && (

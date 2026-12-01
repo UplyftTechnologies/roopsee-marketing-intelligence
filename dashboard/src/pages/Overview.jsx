@@ -2,7 +2,7 @@ import { Fragment, useState } from 'react'
 import { inr, num, useApi, useFilters } from '../api'
 import { Card, Loading } from '../ui'
 import { METRICS } from '../metrics'
-import { Scorecard, ScorecardStrip } from '../components/Scorecard'
+import { TrafficScorecards } from '../components/Scorecard'
 import MetricChart from '../components/LazyMetricChart'
 import ReportTable from '../components/ReportTable'
 import PageSpeed from '../components/PageSpeed'
@@ -42,6 +42,7 @@ export default function Overview() {
   const ov = useApi('/overview')
   const ts = useApi('/timeseries')
   const [metric, setMetric] = useState('sessions')
+  const [cartMetric, setCartMetric] = useState('cart_rate')
   return (
     <Loading state={ov}>
       {({ kpis, prev, hours, staff_orders: so }) => (
@@ -55,11 +56,8 @@ export default function Overview() {
               </div>
             </div>
           )}
-          <ScorecardStrip>
-            {CARDS.map((k) => (
-              <Scorecard key={k} metric={k} kpis={kpis} prev={prev} compare={f.compare} spark={ts.data?.current[METRICS[k].series]} active={metric === k} onClick={() => setMetric(k)} />
-            ))}
-          </ScorecardStrip>
+          <TrafficScorecards metrics={CARDS} selected={metric} onSelect={setMetric} cartMetric={cartMetric} onCartChange={setCartMetric}
+            kpis={kpis} prev={prev} compare={f.compare} current={ts.data?.current} />
           <RevenueSplit kpis={kpis} />
           <Card title={METRICS[metric].label} sub="Click a tile above to change the chart">
             {ts.data ? <MetricChart ts={ts.data} metric={metric} compare={f.compare} ranges={{ cur: f.rangeText, prev: f.prevText }} note={(!f.to || f.to === f.meta?.range?.last) ? 'The latest day may be incomplete' : undefined} /> : <div className="skeleton" style={{ height: 280 }} />}

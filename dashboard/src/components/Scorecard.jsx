@@ -18,19 +18,52 @@ export function Sparkline({ values, w = 84, h = 28 }) {
 }
 
 /** One tile of the strip. Clicking selects the metric shown in the chart below. */
-export function Scorecard({ metric, kpis, prev, spark, active, onClick, compare = true, note }) {
+export function Scorecard({ metric, kpis, prev, spark, active, onClick, compare = true, note, controls }) {
   const m = METRICS[metric]
   const d = compare && prev ? delta(kpis[m.kpi], prev[m.kpi], m.kind) : null
-  return (
-    <button type="button" className={`sc ${active ? 'active' : ''}`} onClick={onClick} aria-pressed={active}>
+  const className = `sc${active ? ' active' : ''}`
+  const contents = (
+    <>
       <span className="sc-label" title={GLOSSARY[m.help]}>{m.label}</span>
       <span className="sc-value">{m.fmt(kpis[m.kpi])}</span>
       <span className="sc-foot">
         <span>{d ? <Delta d={d} goodWhen={m.goodWhen} /> : <span className="sc-note">{note || ' '}</span>}</span>
         <Sparkline values={spark} />
       </span>
-    </button>
+    </>
   )
+  if (controls) {
+    return (
+      <div className={`${className} sc-with-controls`}>
+        <button type="button" className="sc-select" onClick={onClick} aria-pressed={active}>{contents}</button>
+        {controls}
+      </div>
+    )
+  }
+  return <button type="button" className={className} onClick={onClick} aria-pressed={active}>{contents}</button>
 }
 
 export const ScorecardStrip = ({ children, className = '' }) => <div className={`scorecards ${className}`} role="group" aria-label="Key metrics">{children}</div>
+
+const CART_MODES = [['cart_rate', 'Rate'], ['cart_sessions', 'Count']]
+
+export function TrafficScorecards({ metrics, selected, onSelect, cartMetric, onCartChange, kpis, prev, compare, current, className }) {
+  return (
+    <ScorecardStrip className={`traffic-scorecards${className ? ` ${className}` : ''}`}>
+      {metrics.map((key) => {
+        const isCart = key === 'cart_rate'
+        const metric = isCart ? cartMetric : key
+        const controls = isCart && (
+          <div className="seg sc-cart-mode" role="group" aria-label="Add-to-cart display">
+            {CART_MODES.map(([value, label]) => (
+              <button key={value} type="button" className={cartMetric === value ? 'on' : ''} aria-pressed={cartMetric === value}
+                onClick={() => { onCartChange(value); onSelect(value) }}>{label}</button>
+            ))}
+          </div>
+        )
+        return <Scorecard key={key} metric={metric} kpis={kpis} prev={prev} compare={compare} spark={current?.[METRICS[metric].series]}
+          active={selected === metric} onClick={() => onSelect(metric)} controls={controls} />
+      })}
+    </ScorecardStrip>
+  )
+}

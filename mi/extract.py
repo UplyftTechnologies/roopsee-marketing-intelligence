@@ -46,8 +46,10 @@ def _frame(rows: list[dict], schema: dict) -> pd.DataFrame:
     df = pd.DataFrame(rows, columns=cols)
     for c, d in schema.items():
         if d.startswith("JSON"):
-            keep = payload.slim if c == "extra_data" else (lambda v: v)  # event payloads are stored without their plumbing fields
-            df[c] = df[c].map(lambda v: None if v is None else json.dumps(keep(v), ensure_ascii=False))
+            if c == "extra_data":
+                df[c] = [payload.slim(v, search_event=name in payload.SEARCH_EVENTS)
+                         for v, name in zip(df[c], df["event_name"])]
+            df[c] = df[c].map(lambda v: None if v is None else json.dumps(v, ensure_ascii=False))
         elif d.startswith(("DOUBLE", "INTEGER", "BIGINT")):
             df[c] = pd.to_numeric(df[c], errors="coerce")
     return df
@@ -183,12 +185,16 @@ def slim_stored_payloads(con) -> None:
     path = config.DB_PATH
     before = path.stat().st_size
     n = con.execute("SELECT count(*) FROM raw_event_log").fetchone()[0]
-    top = json.dumps({k: None for k in sorted(payload.REMOVE)})
-    both = json.dumps({**{k: None for k in sorted(payload.REMOVE)}, "rawBody": {k: None for k in sorted(payload.REMOVE)}})
+    remove = {k: None for k in sorted(payload.REMOVE)}
+    keep_search_ids = {k: v for k, v in remove.items() if k not in payload.SEARCH_ID_FIELDS}
     t = time.time()
     print(f"Trimming {n:,} stored event payloads (a null in a JSON merge patch removes the field)...")
-    con.execute("""UPDATE raw_event_log SET extra_data = CASE WHEN json_exists(extra_data, '$.rawBody')
-                   THEN json_merge_patch(extra_data, ?::JSON) ELSE json_merge_patch(extra_data, ?::JSON) END WHERE extra_data IS NOT NULL""", [both, top])
+    con.execute("""UPDATE raw_event_log SET extra_data = json_merge_patch(extra_data, CASE
+                   WHEN event_name = ANY(?) THEN CASE WHEN json_exists(extra_data, '$.rawBody') THEN ?::JSON ELSE ?::JSON END
+                   WHEN json_exists(extra_data, '$.rawBody') THEN ?::JSON ELSE ?::JSON END)
+                   WHERE extra_data IS NOT NULL""",
+                [list(payload.SEARCH_EVENTS), json.dumps({**keep_search_ids, "rawBody": keep_search_ids}), json.dumps(keep_search_ids),
+                 json.dumps({**remove, "rawBody": remove}), json.dumps(remove)])
     con.execute("CHECKPOINT")
     print(f"  done in {time.time() - t:.0f}s. File size is still {before / 1e6:,.0f} MB until it is compacted (next step).")
     con.close()

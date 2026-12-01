@@ -32,11 +32,13 @@ export default function DatePicker({ presets, active, from, to, rangeText, prevT
           <div style={{ padding: '0 10px 6px' }}>
             <button type="button" className="btn small primary" disabled={!cf || !ct || cf > ct} onClick={() => { setRange(cf, ct); close() }}>Apply</button>
           </div>
-          <div className="pop-sep" />
-          <label className="row-between" style={{ cursor: canCompare ? 'pointer' : 'default' }}>
-            <span><b style={{ fontWeight: 500 }}>Compare</b><br /><small className="muted">{canCompare ? `with ${prevText}` : 'pick a date range to compare'}</small></span>
-            <span className="switch"><input type="checkbox" checked={compare && canCompare} disabled={!canCompare} onChange={(e) => setCompare(e.target.checked)} /><i /></span>
-          </label>
+          {setCompare && <>
+            <div className="pop-sep" />
+            <label className="row-between" style={{ cursor: canCompare ? 'pointer' : 'default' }}>
+              <span><b style={{ fontWeight: 500 }}>Compare</b><br /><small className="muted">{canCompare ? `with ${prevText}` : 'pick a date range to compare'}</small></span>
+              <span className="switch"><input type="checkbox" checked={compare && canCompare} disabled={!canCompare} onChange={(e) => setCompare(e.target.checked)} /><i /></span>
+            </label>
+          </>}
           {note && <><div className="pop-sep" /><div className="muted" style={{ padding: '2px 10px 6px', fontSize: 12 }}>{note}</div></>}
         </>
       )}
