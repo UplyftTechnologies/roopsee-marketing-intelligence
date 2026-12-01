@@ -9,12 +9,14 @@ import os
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 os.environ["PRICES_SUPABASE_KEY"] = ""  # these tests never touch the shared price store
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 import duckdb  # noqa: E402
+from fastapi import HTTPException  # noqa: E402
 
 from mi import core  # noqa: E402
 from mi import price_sites as P  # noqa: E402
@@ -274,6 +276,119 @@ class RunAndScreen(unittest.TestCase):
         R.prices_match(R.MatchIn(product_id="P1", site="nykaa", action="reject", url=self.URL))
         self.assertEqual(R._changes(), [])
         self.assertEqual(R.prices_history("P1")["points"], [])
+
+
+class OneProduct(unittest.TestCase):
+    """The Refresh button of one product: an in-memory database, no network."""
+    P1 = RunAndScreen.P1
+    P2 = dict(P1, product_id="P2", name="Brand X Night Cream")
+    URL = "https://www.nykaa.com/brand-x-glow-serum/p/1"
+    URL2 = "https://www.nykaa.com/brand-x-night-cream/p/2"
+
+    def setUp(self):
+        self.old = (core.CON, R.price_catalogue, P.fetch, P.read, P.pause, P.sitemap_urls)
+        core.CON = duckdb.connect(":memory:")
+        R.price_init(core.CON)
+        R.price_catalogue = lambda: [self.P1, self.P2]
+        P.pause = lambda: None
+        self.fetched = []
+        self.during = None  # called while a page is being read; may raise what the site would answer
+        P.fetch = self.fetch
+        P.read = lambda site, body: {"name": "Brand X Glow Serum", "price": 900.0, "mrp": 1200.0, "offer_price": None, "in_stock": True, "stock_qty": None, "size": "30ml",
+                                     "discount": None, "ean": None, "variants": []}
+        P.sitemap_urls = self.no_sitemap
+        self.match("P1", self.URL)
+        self.match("P2", self.URL2)
+
+    def tearDown(self):
+        core.CON, R.price_catalogue, P.fetch, P.read, P.pause, P.sitemap_urls = self.old
+
+    def fetch(self, url, timeout=40):
+        self.fetched.append(url)
+        if self.during:
+            self.during()
+        return "page"
+
+    def no_sitemap(self, site, **k):
+        raise RuntimeError("HTTP 503")
+
+    def match(self, pid, url):
+        R._save_match(pid, "nykaa", url=url, status="matched", method="sheet", confidence=1.0, matched_name=None)
+
+    def missing(self, status="none", method=None):
+        R._save_match("P1", "nykaa", url=None, status=status, method=method, confidence=0, matched_name=None)
+
+    def stored_list(self):  # a site product list far older than a week
+        core.CON.execute("INSERT INTO price_index VALUES ('nykaa', ?, 'brand x glow serum 30ml', TIMESTAMP '2000-01-01')", [self.URL])
+
+    def refresh(self, pid="P1"):
+        job = R.start_price_run(["nykaa"], product_id=pid, wait=True)
+        self.assertIsNone(job["error"])
+        return job["sites"]["nykaa"]["result"]
+
+    def test_only_that_product_is_read(self):
+        self.assertEqual(self.refresh(), {"state": "priced", "price": 900.0})
+        self.assertEqual(self.fetched, [self.URL])
+        for table in ("price_snapshots", "price_own"):
+            self.assertEqual(core.CON.execute(f"SELECT DISTINCT product_id FROM {table}").fetchall(), [("P1",)])
+
+    def test_it_is_logged_but_is_not_the_last_full_refresh(self):
+        self.refresh()
+        self.assertIsNone(R.prices_status()["last_run"])
+        run = R.prices_runs()["runs"][0]
+        self.assertEqual((run["product"], run["sites"], run["status"]), (self.P1["name"], "nykaa", "done"))
+
+    def test_a_missing_match_is_searched_at_once_in_the_stored_list(self):
+        self.missing()  # looked for a moment ago: a full refresh would wait a week
+        self.stored_list()
+        self.assertEqual(self.refresh()["state"], "priced")  # the sitemap is not downloaded (it would fail)
+        self.assertEqual(R._matches()[("P1", "nykaa")]["url"], self.URL)
+
+    def test_not_sold_here_stays(self):
+        self.missing("rejected", "you")
+        self.stored_list()
+        self.assertEqual(self.refresh()["state"], "not_found")
+        self.assertEqual(self.fetched, [])
+
+    def test_a_decision_made_during_the_run_is_kept(self):
+        decide = lambda: R.prices_match(R.MatchIn(product_id="P1", site="nykaa", action="notsold"))
+        for answer in (None, P.PageGone("HTTP 404")):  # the page is read fine / is gone
+            with self.subTest(answer=answer):
+                self.match("P1", self.URL)
+
+                def during(answer=answer):
+                    decide()
+                    if answer:
+                        raise answer
+                self.during = during
+                self.refresh()
+                m = R._matches()[("P1", "nykaa")]
+                self.assertEqual((m["status"], m["method"]), ("rejected", "you"))
+
+    def test_a_refusal_is_reported_at_once(self):
+        def refuse():
+            raise P.Blocked("HTTP 429")
+        self.during = refuse
+        with mock.patch.object(R.time, "sleep") as sleep:
+            got = self.refresh()
+        self.assertEqual(got["state"], "failed")
+        self.assertIn("blocked", got["detail"])
+        self.assertEqual((len(self.fetched), sleep.call_count), (1, 0))
+        self.assertEqual(R.prices_runs()["runs"][0]["status"], "done with problems")
+
+    def test_a_stopped_full_refresh_is_still_continued(self):
+        R.start_price_run(["nykaa"], wait=True)
+        core.CON.execute("UPDATE price_runs SET status = 'stopped'")
+        self.refresh()
+        self.fetched.clear()
+        R.start_price_run(["nykaa"], wait=True)
+        self.assertEqual(self.fetched, [])  # both were read by the stopped run
+
+    def test_an_unknown_product_is_refused(self):
+        with self.assertRaises(HTTPException) as e:
+            R.prices_refresh(product_id="nope")
+        self.assertEqual(e.exception.status_code, 404)
+        self.assertFalse(R.PRICE_JOB["running"])
 
 
 if __name__ == "__main__":

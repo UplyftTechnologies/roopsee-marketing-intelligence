@@ -1,0 +1,157 @@
+import { createContext, useContext, useEffect, useState } from 'react'
+import Icon from '../../components/Icon'
+import { dt, inr } from '../../api'
+
+export const SITES = [['nykaa', 'Nykaa'], ['tira', 'Tira'], ['purplle', 'Purplle']]
+export const COLOR = { nykaa: 'var(--series-1)', tira: 'var(--series-2)', purplle: 'var(--series-3)' }
+export const siteName = (k) => SITES.find(([x]) => x === k)?.[1] || k
+export const STATE_TEXT = { priced: 'Priced', review: 'To review', not_available: 'Not available', unchecked: 'Not checked' }
+
+export const gapText = (g) => (g == null ? '–' : `${g > 0 ? '+' : ''}${(g * 100).toFixed(1)}%`)
+export const gapTone = (g) => (g == null ? '' : g > 0.01 ? 'bad' : g < -0.01 ? 'good' : '')
+/** Our price against another, in rupees and words. */
+export const diffText = (ours, theirs) => {
+  if (ours == null || theirs == null) return ''
+  const d = Math.round(ours - theirs)
+  return d > 0 ? `${inr(d)} dearer` : d < 0 ? `${inr(-d)} cheaper` : 'same price'
+}
+export const age = (t) => {
+  if (!t) return ''
+  const h = (Date.now() - new Date(t).getTime()) / 36e5
+  return h < 1 ? 'just now' : h < 48 ? `${Math.round(h)} h ago` : `${Math.round(h / 24)} days ago`
+}
+export const thumb = (img) => String(img || '').split(/[,\s]+/).find((x) => x.startsWith('http')) || null
+
+/* ---------- doubtful readings: shown for a person to check, never changed or left out of the numbers ---------- */
+const BIG_GAP = 0.35
+const BUNDLE = /\b(combo|pack of \d+|set of \d+|duo|kit|twin pack|multipack)\b/i
+const spaced = (s) => String(s || '').replace(/[-_/]+/g, ' ')
+/** A shop page that sells several items while our product is a single one. */
+export const looksBundled = (ourName, theirText) => BUNDLE.test(spaced(theirText)) && !BUNDLE.test(spaced(ourName))
+/** Why a priced shop cell deserves a look, or null. */
+export const doubt = (row, v) => {
+  if (v?.state !== 'priced') return null
+  if (v.price <= 1 || row.our_price >= 10 * v.price) return 'Unusually low price'
+  if (looksBundled(row.name, v.url)) return 'The page looks like a combo or multi-pack'
+  if (v.gap != null && Math.abs(v.gap) > BIG_GAP) return `Gap over ${BIG_GAP * 100}%: check the product and size`
+  return null
+}
+export const rowDoubtful = (row) => SITES.some(([k]) => doubt(row, row.sites[k]))
+
+/** A readable title from a product page address, for suggestions that were never opened. */
+export const slugName = (url) => {
+  const path = String(url || '').replace(/^https?:\/\/[^/]+/, '').replace(/[?#].*$/, '')
+  const m = path.match(/^\/([^/]+)\/p\/\d+/) || path.match(/\/product\/([^/]+)/)
+  const slug = (m ? m[1] : path).replace(/-\d{5,}$/, '').replace(/-percentage\b/g, '%')
+  return slug.split(/[-/]+/).filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(' ') || url
+}
+
+export function useNarrow(query = '(max-width: 700px)') {
+  const [match, setMatch] = useState(() => window.matchMedia(query).matches)
+  useEffect(() => {
+    const mm = window.matchMedia(query)
+    const change = () => setMatch(mm.matches)
+    change()
+    mm.addEventListener('change', change)
+    return () => mm.removeEventListener('change', change)
+  }, [query])
+  return match
+}
+
+export function Thumb({ image, size = 40 }) {
+  const [broken, setBroken] = useState(false)
+  const src = thumb(image)
+  return (
+    <span className="pi-thumb" style={{ width: size, height: size }}>
+      {src && !broken ? <img src={src} alt="" loading="lazy" onError={() => setBroken(true)} /> : <Icon name="image" size={size * 0.45} />}
+    </span>
+  )
+}
+
+/* ---------- refreshing one product ---------- */
+/** A context, so buttons and cells stay current inside table rows that are not redrawn. */
+export const OneCtx = createContext(null)
+
+const OUTCOME = {
+  priced: (r) => `price read ${inr(r.price)}`, review: () => 'needs review', not_found: () => 'not found', no_price: () => 'no price on the page',
+  failed: (r) => `failed: ${r.detail}`, stopped: () => 'stopped', unchecked: () => 'not checked',
+}
+/** What a finished one-product run did on each shop. */
+export const outcomeLines = (job) => SITES.filter(([k]) => job.sites?.[k]?.result).map(([k, label]) => {
+  const r = job.sites[k].result
+  return { site: k, label, text: OUTCOME[r.state]?.(r) || r.state, bad: r.state === 'failed' }
+})
+
+/** This product's part of the current one-product run: whether it is starting or running, and each shop's progress or result. */
+export function useProductRun(productId) {
+  const one = useContext(OneCtx)
+  const mine = one.job?.product?.product_id === productId
+  return {
+    busy: one.starting === productId || (mine && one.job.running),
+    running: mine && one.job.running,
+    sites: mine ? one.job.sites : null,
+    disabled: one.disabled,
+    refresh: () => one.refresh(productId),
+  }
+}
+
+/** The refresh button of one product: an icon in lists, with a label where there is room. */
+export function RefreshButton({ productId, name, label }) {
+  const run = useProductRun(productId)
+  const text = run.busy ? 'Refreshing…' : 'Refresh'
+  return (
+    <button type="button" className={`${label ? 'btn small' : 'pi-iconbtn'} pi-refresh no-copy${run.busy ? ' busy' : ''}`} disabled={run.disabled}
+      onClick={(e) => { e.stopPropagation(); run.refresh() }} onKeyDown={(e) => e.stopPropagation()}
+      aria-label={label ? undefined : `${text} prices of ${name}`} title="Read this product's price on each shop now">
+      <Icon name="refresh" size={label ? 14 : 16} />{label ? <span>{text}</span> : null}
+    </button>
+  )
+}
+
+/** One shop's price of one product: the price (a link to the page) and one line of detail. */
+export function ShopPrice({ row, site, onReview }) {
+  const v = row.sites[site]
+  const run = useProductRun(row.product_id)
+  const progress = run.sites?.[site]
+  const result = progress?.result
+  const stop = (e) => e.stopPropagation()
+  const review = (status) => (e) => { e.stopPropagation(); onReview({ productId: row.product_id, site, status }) }
+  const note = run.busy ? <span className="pi-sub pi-working no-copy"><Icon name="refresh" size={11} />{run.running ? progress?.phase || 'waiting' : 'starting'}</span>
+    : result?.state === 'failed' ? <span className="pi-sub bad no-copy" title={result.detail}>Refresh failed</span>
+      : result?.state === 'stopped' ? <span className="pi-sub no-copy">Refresh stopped</span> : null
+
+  if (v?.state !== 'priced') {
+    return (
+      <div className="pi-cell">
+        {v?.state === 'review' ? <button type="button" className="pi-link" onClick={review('review')} onKeyDown={stop}>Review match</button>
+          : v?.state === 'not_available' ? <span className="pi-none" title="Not available: not found on this site, marked as not sold there, or no price shown">—</span>
+            : <span className="pi-none" title="Not looked for or not read yet">Not read</span>}
+        {note}
+      </div>
+    )
+  }
+  const why = doubt(row, v)
+  const lowest = v.price === row.cheapest_price
+  const tip = [v.mrp ? `MRP ${inr(v.mrp)}` : null, v.offer_price ? `Offer for some customers ${inr(v.offer_price)} (not compared)` : null,
+    `Read ${dt(v.checked)}`, v.earlier ? 'The latest read gave no price, so this is the last one seen' : null, 'Opens the shop page'].filter(Boolean).join('\n')
+  return (
+    <div className="pi-cell">
+      <a className={`pi-price${lowest ? ' lowest' : ''}${why ? ' doubt' : ''}`} href={v.url} target="_blank" rel="noreferrer noopener" onClick={stop} onKeyDown={stop} title={tip}>
+        {inr(v.price)}{lowest ? <span className="sr-only"> lowest</span> : null}
+      </a>
+      {note || <span className={`pi-sub no-copy${v.earlier ? ' old' : ''}`}>{v.discount > 0 ? `${Math.round(v.discount * 100)}% off · ` : ''}{v.earlier ? `from ${dt(v.checked).split(',')[0]}` : age(v.checked)}</span>}
+      {why && <button type="button" className="pi-flag no-copy" onClick={review('matched')} onKeyDown={stop} title={why}>Check match</button>}
+    </div>
+  )
+}
+
+/** Our price against the cheapest shop. */
+export function Gap({ ours, theirs, gap }) {
+  if (gap == null) return <span className="pi-none">—</span>
+  return (
+    <span className="pi-gap">
+      <b className={gapTone(gap)}>{gapText(gap)}</b>
+      <span className="pi-sub no-copy">{diffText(ours, theirs)}</span>
+    </span>
+  )
+}

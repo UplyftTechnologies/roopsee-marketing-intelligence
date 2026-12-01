@@ -1,0 +1,141 @@
+import { useEffect, useRef, useState } from 'react'
+import { CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { day, dt, inr, num, pct, useApi } from '../../api'
+import { Chips, Loading, axis, chartTip } from '../../ui'
+import Icon from '../../components/Icon'
+import { COLOR, Gap, RefreshButton, SITES, Thumb, age, doubt, outcomeLines, siteName, useProductRun } from './common'
+
+const RANGES = [{ value: '7', label: '7 days' }, { value: '30', label: '30 days' }, { value: 'all', label: 'All' }]
+
+/** One shop now: price, difference, when it was read, and the way to open or fix the match. */
+function ShopCard({ product, site, label, onFix }) {
+  const v = product.sites[site]
+  const run = useProductRun(product.product_id)
+  const priced = v?.state === 'priced'
+  const why = doubt(product, v)
+  const lowest = priced && v.price === product.cheapest_price
+  const progress = run.running ? run.sites?.[site]?.phase : null
+  const result = !run.running && run.sites ? outcomeLines({ sites: run.sites }).find((x) => x.site === site) : null
+  const status = v?.state === 'review' ? 'review' : priced ? 'matched' : 'none'
+  return (
+    <div className={`pi-shopcard${lowest ? ' lowest' : ''}`}>
+      <div className="pi-shopcard-head"><i style={{ background: COLOR[site] }} /><b>{label}</b>{lowest && <span className="badge good">Lowest</span>}</div>
+      {priced ? (
+        <>
+          <div className="pi-shopcard-price">{inr(v.price)}{v.mrp > v.price && <span className="pi-sub"><s>{inr(v.mrp)}</s> {pct(v.discount, 0)} off</span>}</div>
+          <Gap ours={product.our_price} theirs={v.price} gap={v.gap} />
+          <span className="pi-sub">{v.earlier ? `Last price seen ${dt(v.checked)}` : `Read ${age(v.checked)}`}{v.offer_price ? ` · offer ${inr(v.offer_price)}` : ''}</span>
+          {why && <span className="pi-warn">{why}</span>}
+        </>
+      ) : (
+        <span className="pi-sub">{v?.state === 'review' ? 'A suggested page is waiting for your review.' : v?.state === 'not_available' ? 'Not available on this site.' : 'Not read yet.'}</span>
+      )}
+      {progress && <span className="pi-sub pi-working"><Icon name="refresh" size={11} />{progress}</span>}
+      {result && <span className={`pi-sub${result.bad ? ' bad' : ''}`}>Last refresh: {result.text}</span>}
+      <div className="pi-shopcard-actions">
+        {priced && <a href={v.url} target="_blank" rel="noreferrer noopener">Open page ↗</a>}
+        <button type="button" className="pi-link" onClick={() => onFix({ productId: product.product_id, site, status })}>{v?.state === 'review' ? 'Review match' : priced ? 'Fix match' : 'Add a link'}</button>
+      </div>
+    </div>
+  )
+}
+
+function Graph({ data: d, product }) {
+  const [range, setRange] = useState('all')
+  const steps = new Map()  // one row of the graph per refresh: our price and each shop's
+  const step = (p) => {
+    const key = p.run ?? p.day
+    if (!steps.has(key)) steps.set(key, { t: new Date(p.run_at || p.at || p.day).getTime() })
+    return steps.get(key)
+  }
+  for (const p of d.points) step(p)[p.site] = p.price
+  for (const p of d.own || []) step(p).ours = p.price
+  const every = [...steps.values()].sort((a, b) => a.t - b.t)
+  if (!every.length) return <div className="empty">No price has been read for this product yet. Press <b>Refresh</b> above.</div>
+  const from = range === 'all' ? 0 : every[every.length - 1].t - Number(range) * 864e5
+  const data = every.filter((x) => x.t >= from)
+  const hasOwn = data.some((x) => x.ours != null)
+  const all = [...data.flatMap((x) => [x.ours, ...SITES.map(([k]) => x[k])]), product.our_price].filter((v) => v != null)
+  const pad = Math.max(5, (Math.max(...all) - Math.min(...all)) * 0.15)
+  const name = (k) => (k === 'ours' ? 'Roopsee' : siteName(k))
+  const date = (t) => day(new Date(t).toISOString())
+  const few = (k) => data.length <= 12 || data.filter((x) => x[k] != null).length < 2  // a single reading draws no line: show its point
+  return (
+    <>
+      <div className="pi-graph-head">
+        <b>Price history</b>
+        <Chips value={range} onChange={setRange} options={RANGES} />
+      </div>
+      <div className="pi-graph">
+        <ResponsiveContainer>
+          <LineChart data={data} margin={{ left: 0, right: 12, top: 10, bottom: 0 }}>
+            <CartesianGrid stroke="var(--grid)" vertical={false} />
+            <XAxis dataKey="t" type="number" scale="time" domain={['dataMin', 'dataMax']} tickFormatter={date} {...axis} minTickGap={56} padding={{ left: 12, right: 12 }} />
+            <YAxis {...axis} width={58} allowDecimals={false} tickFormatter={(v) => `₹${num(v)}`} domain={[Math.max(0, Math.floor((Math.min(...all) - pad) / 10) * 10), Math.ceil((Math.max(...all) + pad) / 10) * 10]} />
+            <Tooltip {...chartTip} labelFormatter={(t) => dt(new Date(t).toISOString())} formatter={(v, n) => [inr(v), name(n)]} />
+            <Legend formatter={name} />
+            {!hasOwn && product.our_price != null && <ReferenceLine y={product.our_price} stroke="var(--text-primary)" strokeDasharray="5 4" label={{ value: 'our price today', position: 'insideTopLeft', fontSize: 11, fill: 'var(--text-muted)' }} />}
+            {hasOwn && <Line type="stepAfter" dataKey="ours" stroke="var(--text-primary)" strokeWidth={2.5} strokeDasharray="5 4" dot={few('ours')} connectNulls isAnimationActive={false} />}
+            {SITES.map(([k]) => <Line key={k} type="stepAfter" dataKey={k} stroke={COLOR[k]} strokeWidth={2} dot={few(k) ? { r: 3.5 } : false} activeDot={{ r: 5 }} connectNulls isAnimationActive={false} />)}
+          </LineChart>
+        </ResponsiveContainer>
+      </div>
+      <div className="pi-sub">
+        {num(data.length)} {data.length === 1 ? 'refresh' : 'refreshes'} shown. Shop prices are their regular prices.
+        {every.length < 2 ? ' The lines appear after the next refresh.' : ''}{!hasOwn ? ' Our own price is recorded from the next refresh on; until then the dashed line is today’s.' : ''}
+      </div>
+    </>
+  )
+}
+
+/** The pop-up of one product: what each shop asks now, and the graph of every price read. */
+export default function History({ product, rev, onClose, onFix }) {
+  const s = useApi('/prices/history', { product_id: product.product_id, rev }, { scoped: false })
+  const panel = useRef(null)
+  useEffect(() => {
+    const returnFocus = document.activeElement
+    const dialog = panel.current
+    dialog?.querySelector('.pi-close')?.focus()
+    const key = (e) => {
+      if (e.key === 'Escape') onClose()
+      if (e.key !== 'Tab' || !dialog) return
+      const focusable = [...dialog.querySelectorAll('button:not(:disabled), a[href], input:not(:disabled), [tabindex="0"]')]
+      if (!focusable.length) return
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+      if (e.shiftKey ? document.activeElement === first : document.activeElement === last) {
+        e.preventDefault()
+        if (e.shiftKey) last.focus()
+        else first.focus()
+      }
+    }
+    document.addEventListener('keydown', key)
+    const was = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => { document.removeEventListener('keydown', key); document.body.style.overflow = was; returnFocus?.focus({ preventScroll: true }) }
+  }, [onClose])
+  return (
+    <div className="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
+      <div className="card modal pi-modal" role="dialog" aria-modal="true" aria-label={`Price history of ${product.name}`} ref={panel}>
+        <div className="pi-modal-head">
+          <Thumb image={product.image} size={56} />
+          <div className="pi-modal-title">
+            <h3>{product.name}</h3>
+            <div className="pi-sub">{[product.brand, product.size, product.product_id].filter(Boolean).join(' · ')}</div>
+          </div>
+          <RefreshButton productId={product.product_id} name={product.name} label />
+          <button type="button" className="pi-iconbtn pi-close" onClick={onClose} aria-label="Close" title="Close"><Icon name="close" size={16} /></button>
+        </div>
+        <div className="pi-shopcards">
+          <div className="pi-shopcard">
+            <div className="pi-shopcard-head"><i style={{ background: 'var(--text-primary)' }} /><b>Roopsee</b></div>
+            <div className="pi-shopcard-price">{inr(product.our_price)}{product.our_mrp > product.our_price && <span className="pi-sub"><s>{inr(product.our_mrp)}</s> {pct(product.our_discount, 0)} off</span>}</div>
+            <span className="pi-sub">{num(product.views)} views · {num(product.orders)} orders in the report dates</span>
+          </div>
+          {SITES.map(([k, label]) => <ShopCard key={k} product={product} site={k} label={label} onFix={onFix} />)}
+        </div>
+        <Loading state={s}>{(d) => <Graph data={d} product={product} />}</Loading>
+      </div>
+    </div>
+  )
+}

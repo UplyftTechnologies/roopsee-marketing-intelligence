@@ -274,8 +274,9 @@ const Row = memo(function Row({ r, id, cols, idOf, onRow, rowClass, selectable, 
  *  `scroll`: the table scrolls inside a box (both ways) with the column headings pinned; rows are added as you scroll down.
  *  `expanded(row)`: optional; what it returns is drawn in a full-width line under that row (left out of Copy).
  *  Columns: { label, key?, sortBy? (field name or fn), num?, render?, cls? }  - sortable when key or sortBy is set.
- *  Client sort by default; pass `sort` ({key, dir}) + `onSort(key)` for server-side sorting of paginated data. */
-export function Table({ cols, rows, onRow, empty = 'No rows match. Try clearing filters or widening the date range.', rowClass, selectable, selected, onToggle, onToggleAll, rowId, sort, onSort, scroll, id: tableId, expanded, pinFirst = false }) {
+ *  Client sort by default; pass `sort` ({key, dir}) + `onSort(key)` for server-side sorting of paginated data.
+ *  New rows start again from the top; with `resetKey` only a change of it does, so rows updated in place keep the scroll position. */
+export function Table({ cols, rows, onRow, empty = 'No rows match. Try clearing filters or widening the date range.', rowClass, selectable, selected, onToggle, onToggleAll, rowId, sort, onSort, scroll, id: tableId, expanded, pinFirst = false, resetKey }) {
   const [local, setLocal] = useState(null)
   const cc = useColumns(tableId || cols.filter((c) => c.label).map((c) => c.label).join('|').slice(0, 160), cols)
   const vis = cc.visible
@@ -313,7 +314,7 @@ export function Table({ cols, rows, onRow, empty = 'No rows match. Try clearing 
     })
   }, [rows, local, cols, server])
   const count = data ? data.length : 0
-  useEffect(() => { setShown(CHUNK); if (scroll && wrap.current) wrap.current.scrollTop = 0 }, [rows]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setShown(CHUNK); if (scroll && wrap.current) wrap.current.scrollTop = 0 }, [resetKey ?? rows]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {  // draw the next chunk when the end of the drawn rows comes near
     if (!tail.current || shown >= count || typeof IntersectionObserver === 'undefined') return undefined
     const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) setShown((n) => n + CHUNK) }, { root: scroll ? wrap.current : null, rootMargin: '600px' })
@@ -358,7 +359,7 @@ export function Table({ cols, rows, onRow, empty = 'No rows match. Try clearing 
               const can = c.label && !!sortOf(c)
               const label = can ? <button type="button" className="table-sort" onClick={() => click(c)}>{c.label}{d && <span className="arrow" aria-hidden="true">{d === 'asc' ? '▲' : '▼'}</span>}</button> : c.label
               return (
-                <th key={idOf(c)} scope="col" className={`${c.num ? 'num' : ''} ${can ? 'sortable' : ''} ${d ? 'sorted' : ''}`}
+                <th key={idOf(c)} scope="col" className={`${c.num ? 'num' : ''} ${can ? 'sortable' : ''} ${d ? 'sorted' : ''} ${c.thCls || ''}`}
                   aria-sort={d ? (d === 'asc' ? 'ascending' : 'descending') : undefined} title={can ? 'Click to sort' : undefined}>
                   {label}{c.help && <> <Help id={c.help} /></>}
                 </th>

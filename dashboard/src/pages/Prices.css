@@ -1,0 +1,188 @@
+/* Price intelligence (pages/Prices.jsx and pages/prices/). Colours come from the theme tokens, so light and dark both follow. */
+
+/* ---------- shared bits ---------- */
+.pi-sub { display: block; color: var(--text-muted); font-size: 11.5px; line-height: 1.35; }
+.pi-sub.bad, .pi-toast .bad { color: var(--critical); }
+.pi-sub.old { color: var(--text-secondary); text-decoration: underline dotted; }
+.pi-none { color: var(--text-muted); font-size: 12px; }
+.pi-link { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; text-align: left; }
+.pi-link:hover { text-decoration: underline; }
+.pi-link:disabled { opacity: .5; cursor: default; }
+.pi-iconbtn { display: inline-grid; place-items: center; flex: none; width: 30px; height: 30px; padding: 0; border: 1px solid var(--border); border-radius: 50%; background: var(--surface-1); color: var(--text-secondary); cursor: pointer; }
+.pi-iconbtn:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+.pi-iconbtn:disabled { opacity: .45; cursor: default; }
+.pi-refresh.btn { display: inline-flex; align-items: center; gap: 6px; }
+.pi-refresh.busy { opacity: 1 !important; color: var(--accent); }
+.pi-refresh.busy svg, .pi-working svg { animation: pi-spin 1s linear infinite; }
+@keyframes pi-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .pi-refresh.busy svg, .pi-working svg { animation: none; } }
+.pi-working { display: flex; align-items: center; gap: 4px; color: var(--accent); }
+.pi-thumb { display: grid; place-items: center; flex: none; overflow: hidden; border-radius: 6px; background: var(--surface-2); color: var(--text-muted); }
+.pi-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.pi-name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.35; overflow-wrap: anywhere; }
+
+/* ---------- status bar ---------- */
+.pi-bar { display: grid; gap: 10px; }
+.card.pi-bar { padding: 10px 14px; }
+.pi-bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; }
+.pi-bar-title { display: flex; align-items: center; gap: 10px; flex: 1 1 210px; min-width: 0; }
+.pi-bar-title > div { min-width: 0; }
+.pi-bar-title b { font-weight: 600; }
+.pi-bar-title .pi-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pi-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--good); }
+.pi-dot.warn { background: var(--warning); }
+.pi-dot.running { background: var(--accent); animation: pi-pulse 1.2s ease-in-out infinite; }
+@keyframes pi-pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .pi-dot.running { animation: none; } }
+.pi-shops { display: flex; flex-wrap: wrap; gap: 8px; }
+.pi-shop { display: flex; align-items: baseline; gap: 6px; padding: 3px 10px; border-radius: 6px; background: var(--surface-2); font-size: 12px; white-space: nowrap; }
+.pi-shop b { font-weight: 600; }
+.pi-shop span { color: var(--text-secondary); }
+.pi-bar-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.pi-menu { display: grid; gap: 8px; }
+.pi-menu p { margin: 0; color: var(--text-secondary); font-size: 12px; line-height: 1.4; }
+.pi-progress-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; padding-top: 10px; border-top: 1px solid var(--grid); }
+.pi-progress-head { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 4px; font-size: 12px; }
+.pi-progress-head span { color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pi-progress { height: 6px; margin-bottom: 3px; background: var(--surface-2); border-radius: 3px; overflow: hidden; }
+.pi-progress i { display: block; height: 100%; background: var(--accent); transition: width .4s; }
+.pi-bar .banner { margin: 0; }
+
+/* ---------- view tabs and filters ---------- */
+.pi-tabs { display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--border); }
+.pi-tabs button { display: inline-flex; align-items: center; gap: 6px; flex: none; padding: 7px 14px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--text-secondary); font: inherit; font-weight: 500; cursor: pointer; }
+.pi-tabs button:hover { color: var(--text-primary); background: var(--hover); }
+.pi-tabs button.on { color: var(--accent); border-bottom-color: var(--accent); }
+.pi-tabs button:focus-visible { outline-offset: -2px; }
+.pi-count { padding: 0 7px; border-radius: 9px; background: var(--warning-bg); color: var(--text-primary); font-size: 11px; line-height: 18px; }
+.page > .pi-tabs + * { margin-top: 12px; }
+.pi-filters { display: grid; gap: 8px; }
+.pi-filter-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.pi-filter-row .search-field { flex: 1 1 180px; max-width: 330px; }
+.pi-filter-row select.field { max-width: 100%; }
+.pi-toggle { display: inline-flex; align-items: center; gap: 5px; color: var(--text-secondary); font-size: 12px; cursor: pointer; }
+.pi-checkchip::before { content: '●'; margin-right: 5px; color: var(--warning); font-size: 9px; vertical-align: middle; }
+
+/* ---------- comparison table ---------- */
+.pi-table th, .pi-table td { padding-left: 8px; padding-right: 8px; }
+.pi-product { display: flex; align-items: center; gap: 8px; width: clamp(180px, 20vw, 290px); }
+.pi-product > div { min-width: 0; }
+.pi-cell { display: grid; justify-items: start; gap: 1px; min-width: 80px; white-space: nowrap; }
+.pi-cell.end { justify-items: end; min-width: 0; }
+.pi-price { display: inline-block; margin-left: -6px; padding: 0 6px; border-radius: 5px; color: var(--text-primary); font-weight: 600; font-variant-numeric: tabular-nums; text-decoration: none; }
+.pi-price:hover { text-decoration: underline; }
+.pi-price .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.pi-price.lowest { background: var(--good-bg); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--good) 45%, transparent); }
+.pi-price.lowest.doubt { background: var(--warning-bg); box-shadow: inset 0 0 0 1px var(--warning); }
+.pi-flag { margin-top: 2px; padding: 0 6px; border: 0; border-radius: 4px; background: var(--warning-bg); color: var(--text-primary); font-size: 11px; line-height: 17px; cursor: pointer; }
+.pi-flag::before { content: '● '; color: var(--warning); font-size: 8px; }
+.pi-flag:hover { text-decoration: underline; }
+.pi-gap { display: grid; gap: 1px; white-space: nowrap; }
+.pi-gap b { justify-self: end; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pi-gap b.bad { color: var(--critical); }
+.pi-gap b.good { color: var(--good); }
+.pi-gapcell { display: flex; align-items: center; justify-content: flex-end; gap: 10px; text-align: right; }
+.pi-gapcell > .pi-none { min-width: 40px; }
+/* our gap and the refresh button stay in view while the other columns scroll sideways */
+.pi-table :is(th, td).pi-stick { position: sticky; right: 0; background: var(--surface-1); box-shadow: -1px 0 var(--border); }
+.pi-table td.pi-stick { z-index: 1; }
+.pi-table .table-wrap.scroll thead th.pi-stick { z-index: 4; box-shadow: -1px 1px var(--border); }
+.pi-table tr:hover td.pi-stick { background: var(--hover); }
+
+/* ---------- product cards (phones) ---------- */
+.pi-cards { display: grid; gap: 10px; }
+.pi-card { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; }
+.pi-card-head { display: flex; align-items: start; gap: 8px; }
+.pi-card-open { display: flex; align-items: start; gap: 8px; flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.pi-card-open > span:last-child { min-width: 0; }
+.pi-card-ours { display: flex; justify-content: space-between; align-items: center; gap: 8px; text-align: right; }
+.pi-card-shops { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding-top: 8px; border-top: 1px solid var(--grid); }
+.pi-card-shops .pi-cell { min-width: 0; white-space: normal; }
+.pi-card-shops .pi-price { margin-left: 0; }
+.pi-card-shops .pi-price:not(.lowest) { padding-left: 0; }
+
+/* ---------- pop-up (a product's price history) ---------- */
+.modal-back { position: fixed; inset: 0; z-index: 90; background: rgba(15, 23, 42, .45); display: grid; place-items: center; padding: 16px; }
+.modal { width: min(960px, 100%); max-height: calc(100vh - 32px); overflow: auto; box-shadow: var(--shadow); }
+.pi-modal { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.pi-modal-head { display: flex; align-items: start; gap: 12px; }
+.pi-modal-title { flex: 1; min-width: 0; }
+.pi-modal-title h3 { margin: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.pi-shopcards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.pi-shopcard { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; padding: 10px; border: 1px solid var(--border); border-radius: 8px; }
+.pi-shopcard.lowest { border-color: var(--good); }
+.pi-shopcard .pi-gap b { justify-self: start; }
+.pi-shopcard-head { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.pi-shopcard-head i { width: 9px; height: 9px; border-radius: 50%; }
+.pi-shopcard-price { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pi-shopcard-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: auto; padding-top: 6px; font-size: 12px; }
+.pi-warn { padding: 2px 6px; border-radius: 4px; background: var(--warning-bg); font-size: 11.5px; line-height: 1.35; }
+.pi-graph-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.pi-graph { height: 300px; }
+
+/* ---------- analysis ---------- */
+.pi-split { display: grid; gap: 10px; }
+.pi-splitbar { display: flex; gap: 2px; height: 14px; overflow: hidden; border-radius: 4px; }
+.pi-splitbar i { min-width: 3px; }
+.pi-split i.good { background: var(--good); }
+.pi-split i.same { background: var(--text-muted); }
+.pi-split i.bad { background: var(--critical); }
+.pi-splitkeys { display: flex; flex-wrap: wrap; gap: 8px; }
+.pi-splitkeys button { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-1); color: var(--text-primary); font: inherit; cursor: pointer; }
+.pi-splitkeys button:hover { background: var(--hover); border-color: var(--accent); }
+.pi-splitkeys i { width: 10px; height: 10px; border-radius: 2px; }
+.pi-splitkeys span { color: var(--text-muted); font-size: 12px; }
+.pi-sitesplit { width: 160px; }
+.pi-sitesplit .pi-splitbar { height: 8px; }
+.pi-wide-name { min-width: 200px; max-width: 460px; }
+
+/* ---------- review matches ---------- */
+.pi-matches { display: grid; gap: 10px; }
+.pi-match { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(0, 2.6fr); gap: 14px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
+.pi-match-ours { display: flex; align-items: start; gap: 10px; min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
+.pi-match-ours > div { min-width: 0; }
+.pi-match-price { margin-top: 3px; }
+.pi-match-theirs { display: grid; align-content: start; gap: 6px; min-width: 0; }
+.pi-cand { display: grid; grid-template-columns: minmax(0, 1fr) 130px auto; align-items: center; gap: 6px 14px; padding: 7px 10px; border-radius: 6px; background: var(--surface-2); font-size: 13px; }
+.pi-cand-main { min-width: 0; overflow-wrap: anywhere; }
+.pi-cand-price { text-align: right; font-variant-numeric: tabular-nums; }
+.pi-cand-actions { display: flex; gap: 6px; }
+.pi-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+.pi-tag { padding: 0 7px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-1); color: var(--text-secondary); font-size: 11px; line-height: 17px; }
+.pi-tag.good { background: var(--good-bg); border-color: transparent; color: var(--text-primary); }
+.pi-tag.bad { background: var(--critical-bg); border-color: transparent; color: var(--text-primary); }
+.pi-tag.warn { background: var(--warning-bg); border-color: var(--warning); color: var(--text-primary); }
+.pi-paste { display: flex; flex-wrap: wrap; gap: 6px; }
+.pi-paste .field { flex: 1 1 190px; min-width: 0; }
+.pi-match-foot { display: flex; flex-wrap: wrap; gap: 16px; }
+
+/* ---------- result of a one-product refresh ---------- */
+.pi-toast { position: fixed; right: 16px; bottom: 16px; z-index: 95; display: flex; align-items: start; gap: 10px; width: min(360px, calc(100vw - 32px)); padding: 12px 14px; border: 1px solid var(--border); border-left: 4px solid var(--good); border-radius: 8px; background: var(--surface-1); box-shadow: var(--shadow); font-size: 13px; }
+.pi-toast.bad { border-left-color: var(--critical); }
+.pi-toast > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+
+/* laptops: keep the status bar on one line (the counts stay in each shop's tooltip) */
+@media (max-width: 1500px) {
+  .pi-shop span { display: none; }
+}
+@media (max-width: 1100px) {
+  .pi-cand { grid-template-columns: minmax(0, 1fr) auto; }
+  .pi-cand-actions { grid-column: 1 / -1; }
+}
+@media (max-width: 800px) {
+  .pi-match { grid-template-columns: minmax(0, 1fr); }
+  .pi-shopcards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pi-progress-row { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+}
+@media (max-width: 560px) {
+  .pi-shops { gap: 4px; }
+  .pi-shop { padding: 2px 8px; }
+  .pi-filters > .chip-row { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; }
+  .pi-filters > .chip-row .chip { flex: none; }
+  .pi-filter-row .search-field { flex-basis: 100%; max-width: none; }
+  .pi-filter-row select.field { flex: 1 1 130px; min-width: 0; }
+  .pi-bar-actions { width: 100%; margin-left: 0; justify-content: flex-end; }
+  .pi-tabs button { padding: 7px 10px; }
+  .pi-graph { height: 240px; }
+  .modal-back { padding: 8px; }
+}

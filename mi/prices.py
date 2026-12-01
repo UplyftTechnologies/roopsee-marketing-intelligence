@@ -5,6 +5,8 @@ One "Refresh prices" run (button on the tab; python -m mi.cli prices from a term
      sitemap, matched by brand + name + size; Purplle pages carry the barcode, so a Purplle match is automatic only when the barcodes agree)
   2. read the price, MRP, offer price, stock and discount of every matched product page and keep it as a snapshot (history is kept)
 Uncertain matches wait in the review queue on the tab (confirm, reject, or paste the right link); your decisions are never guessed again.
+The "Refresh" button of one product does the same for that product only: it searches again where there is no confirmed match, uses the stored
+product lists however old, does not wait after a refusal, and reports what happened on each site. Such a run never counts as a full refresh.
 
 Tables (user data like the exclusion rules: a data rebuild never drops them):
   price_matches    (product_id, site) -> url, status (matched / review / none / rejected), method (sheet / barcode / name / you), confidence
@@ -40,6 +42,8 @@ RESUME_WITHIN = timedelta(hours=6)     # a stopped or interrupted run is continu
 BEAT_SECONDS = 30                      # while sharing: keep the lock and send what has been read, this often
 LOST_AFTER = 4 * 60                    # seconds without reaching Supabase before the run stops (the lock lapses after 5 minutes)
 GONE = "page no longer exists"
+ONE = ";product="                       # a one-product run is written in price_runs.sites as "<sites>;product=<id>" (that column is shared as it is)
+FULL = f"coalesce(sites, '') NOT LIKE '%{ONE}%'"  # SQL: runs over the whole catalogue
 AUTO = 0.85                             # name score for an automatic Nykaa / Tira match (with the same size)
 REVIEW = 0.55                           # lowest name score worth showing in the review queue
 
@@ -63,7 +67,7 @@ ALTER TABLE price_matches ADD COLUMN IF NOT EXISTS updated_by VARCHAR;
 ALTER TABLE price_snapshots ADD COLUMN IF NOT EXISTS synced BOOLEAN;
 """
 
-PRICE_JOB = {"running": False, "run_id": None, "started": None, "finished": None, "stop": False, "sites": {}, "error": None, "message": ""}
+PRICE_JOB = {"running": False, "product": None, "run_id": None, "started": None, "finished": None, "stop": False, "sites": {}, "error": None, "message": ""}
 _LOCK = threading.Lock()
 
 
@@ -122,6 +126,15 @@ def _save_match(pid, site, **f) -> None:
            ON CONFLICT (product_id, site) DO UPDATE SET {', '.join(f'{c} = excluded.{c}' for c in cols)}, checked_at = now(), updated_at = now()""", [pid, site, *vals])
 
 
+def _auto_save(pid, site, seen: dict | None, guard: bool, **f) -> bool:
+    """Save what the run found. With guard: not when the match changed since the run read it (someone decided it meanwhile)."""
+    with DB_LOCK:
+        if guard and (_matches().get((pid, site)) or {}).get("updated_at") != (seen or {}).get("updated_at"):
+            return False
+        _save_match(pid, site, **f)
+        return True
+
+
 def _seed_from_sheet(products: list[dict], have: dict) -> None:
     """The product link in the sheet is trusted for its own site (nykaaman.com links are read on nykaa.com)."""
     for p in products:
@@ -131,10 +144,10 @@ def _seed_from_sheet(products: list[dict], have: dict) -> None:
             _save_match(p["product_id"], s, url=u, status="matched", method="sheet", confidence=1.0, matched_name=None)
 
 
-def _index(site: str, status, stop) -> list[dict]:
-    """The site's product pages (from its sitemap), re-read when older than a week."""
+def _index(site: str, status, stop, reuse: bool = False) -> list[dict]:
+    """The site's product pages (from its sitemap), re-read when older than a week. reuse: any stored list will do (one-product runs)."""
     last = one("SELECT max(fetched_at) AS t FROM price_index WHERE site = ?", [site]).get("t")
-    if not last or datetime.now() - last > INDEX_MAX_AGE:
+    if not last or (not reuse and datetime.now() - last > INDEX_MAX_AGE):
         urls = P.sitemap_urls(site, progress=lambda m: status(phase=m), stop=stop)
         if urls and not stop():
             import pandas as pd
@@ -192,6 +205,7 @@ def _run_site(site: str, run_id: int, products: list[dict], only: set | None, re
 
     stop = lambda: PRICE_JOB["stop"]  # noqa: E731
     blocks = 0
+    quick = only is not None  # one product, someone is waiting: stored product lists, no back-off, no overwriting a change made meanwhile
     have = _matches()
 
     def visit(url):
@@ -205,7 +219,8 @@ def _run_site(site: str, run_id: int, products: list[dict], only: set | None, re
             blocks += 1
             if blocks >= MAX_BLOCKS:
                 raise
-            time.sleep(60)  # back off once, then go on
+            if not quick:
+                time.sleep(60)  # back off once, then go on
             return None, f"blocked by {P.LABEL[site]} ({e})"
         except P.PageGone as e:
             return None, f"{GONE} ({e})"
@@ -222,25 +237,27 @@ def _run_site(site: str, run_id: int, products: list[dict], only: set | None, re
             need.append(p)
     if need:
         status(phase=f"loading the {P.LABEL[site]} product list")
-        if not _index(site, status, stop):
+        if not _index(site, status, stop, reuse=quick):
             raise RuntimeError(f"could not read the {P.LABEL[site]} product list (sitemap)")
         brand_cache: dict = {}
         status(phase="finding our products", total=len(need), done=0)
         for i, p in enumerate(need, 1):
             if stop():
                 return
-            m = have.get((p["product_id"], site)) or {}
+            seen = have.get((p["product_id"], site))
+            m = seen or {}
             cands = _candidates(p, _brand_pages(site, p.get("brand"), brand_cache), m.get("rejected") or [])
             status(done=i)
             if not cands:
-                _save_match(p["product_id"], site, url=None, status="none", method=None, confidence=0, matched_name=None, rejected=m.get("rejected") or [])
+                _auto_save(p["product_id"], site, seen, quick, url=None, status="none", method=None, confidence=0, matched_name=None, rejected=m.get("rejected") or [])
                 continue
-            decided = None
+            decided, problem = None, None
             tries = cands[:2] if site == "purplle" and p.get("barcode") else cands[:1]
             for c in tries:  # open the best candidate(s): the page also gives the price
                 got, err = visit(c["url"])
                 c["page_name"], c["price"], c["in_stock"] = (got or {}).get("name"), (got or {}).get("price"), (got or {}).get("in_stock")
                 if got is None:
+                    problem = err
                     continue
                 same_size = P.size_verdict(_our_sizes(p), P.sizes_in(got.get("size")) or P.sizes_in(got.get("name")))
                 if site == "purplle" and p.get("barcode") and got.get("ean"):
@@ -264,24 +281,25 @@ def _run_site(site: str, run_id: int, products: list[dict], only: set | None, re
                     decided = decided or ("review", "name", page_score, c, got)
             if decided:
                 stat, method, conf, c, got = decided
-                _save_match(p["product_id"], site, url=c["url"], status=stat, method=method, confidence=conf, matched_name=c.get("page_name"),
-                            candidates=[{k: x.get(k) for k in ("url", "score", "size", "page_size", "page_name", "price", "in_stock")} for x in cands], rejected=m.get("rejected") or [])
-                if stat == "matched":
+                saved = _auto_save(p["product_id"], site, seen, quick, url=c["url"], status=stat, method=method, confidence=conf, matched_name=c.get("page_name"),
+                                   candidates=[{k: x.get(k) for k in ("url", "score", "size", "page_size", "page_name", "price", "in_stock")} for x in cands], rejected=m.get("rejected") or [])
+                if stat == "matched" and saved:
                     _snapshot(run_id, p["product_id"], site, c["url"], got)
             elif not any(c.get("page_name") or c.get("other_barcode") for c in tries):
+                status(problem=problem)
                 continue  # none of the pages could be read (blocked, network): nothing learned, it is tried again at the next refresh
             else:  # every opened page was another product (other barcode, or a different size): not found; unopened candidates stay for review
                 # a Purplle product with a barcode whose best pages all carry OTHER barcodes is not sold there: its weaker candidates are not worth your time
                 barcode_says_no = site == "purplle" and p.get("barcode") and all(x.get("other_barcode") for x in tries)
                 keep = [] if barcode_says_no else [x for x in cands if not x.get("other_barcode") and x not in tries]
-                _save_match(p["product_id"], site, url=None, status="review" if keep else "none", method="name", confidence=cands[0]["score"], matched_name=None,
-                            candidates=[{k: x.get(k) for k in ("url", "score", "size", "page_size", "page_name", "price", "in_stock")} for x in keep], rejected=m.get("rejected") or [])
+                _auto_save(p["product_id"], site, seen, quick, url=None, status="review" if keep else "none", method="name", confidence=cands[0]["score"], matched_name=None,
+                           candidates=[{k: x.get(k) for k in ("url", "score", "size", "page_size", "page_name", "price", "in_stock")} for x in keep], rejected=m.get("rejected") or [])
 
     # 2. read every matched page that was not read in step 1 (or by the stopped run this one continues)
     done_now = {r["product_id"] for r in q("SELECT product_id FROM price_snapshots WHERE run_id = ? AND site = ?", [run_id, site])}
     if only is None:
-        prev = one("""SELECT run_id, status, started_at FROM price_runs WHERE run_id <> ? AND started_at <= (SELECT started_at FROM price_runs WHERE run_id = ?)
-                      ORDER BY started_at DESC, run_id DESC LIMIT 1""", [run_id, run_id])
+        prev = one(f"""SELECT run_id, status, started_at FROM price_runs WHERE run_id <> ? AND started_at <= (SELECT started_at FROM price_runs WHERE run_id = ?)
+                       AND {FULL} ORDER BY started_at DESC, run_id DESC LIMIT 1""", [run_id, run_id])
         if prev.get("status") == "stopped" and prev.get("started_at") and datetime.now() - prev["started_at"] < RESUME_WITHIN:
             done_now |= {r["product_id"] for r in q("SELECT product_id FROM price_snapshots WHERE run_id = ? AND site = ? AND ok", [prev["run_id"], site])}
     byid = {p["product_id"]: p for p in products}
@@ -298,25 +316,45 @@ def _run_site(site: str, run_id: int, products: list[dict], only: set | None, re
         url = m["url"]
         got, err = visit(url)
         gone = bool(err) and err.startswith(GONE)
-        if got is None and not gone and not again:
+        if got is None and not gone and not again and not (quick and err.startswith("blocked by")):
             pages.append((pid, m, True))
             continue
         if gone and m["method"] != "you":  # a dead link: forget it and look for the product again at the next refresh
-            _save_match(pid, site, url=None, status="none", method=m["method"], confidence=0, matched_name=None, rejected=sorted(set(m.get("rejected") or []) | {url}))
-            _x("UPDATE price_matches SET checked_at = NULL WHERE product_id = ? AND site = ?", [pid, site])
+            if _auto_save(pid, site, m, quick, url=None, status="none", method=m["method"], confidence=0, matched_name=None, rejected=sorted(set(m.get("rejected") or []) | {url})):
+                _x("UPDATE price_matches SET checked_at = NULL WHERE product_id = ? AND site = ?", [pid, site])
         if got is not None:
             got, size_problem = P.fit_size(got, _our_sizes(byid[pid]))  # the price of OUR size, never another size's
             if size_problem and m["method"] != "you":  # e.g. a sheet link to a page that only sells 59 / 118 ml when ours is 125 ml: ask, do not compare
                 err = f"not our size ({size_problem}; ours {byid[pid].get('size')})"
-                _save_match(pid, site, url=None, status="review", method=m["method"], confidence=m["confidence"], matched_name=None,
-                            candidates=[{"url": url, "score": m["confidence"], "size": "different", "page_size": "different", "page_name": got.get("name"),
-                                         "price": got.get("price"), "in_stock": got.get("in_stock"), "note": size_problem}], rejected=m.get("rejected") or [])
+                _auto_save(pid, site, m, quick, url=None, status="review", method=m["method"], confidence=m["confidence"], matched_name=None,
+                           candidates=[{"url": url, "score": m["confidence"], "size": "different", "page_size": "different", "page_name": got.get("name"),
+                                        "price": got.get("price"), "in_stock": got.get("in_stock"), "note": size_problem}], rejected=m.get("rejected") or [])
                 got = None
         _snapshot(run_id, pid, site, url, got, err)
         status(done=min(st.get("done", 0) + 1, total), ok=st.get("ok", 0) + (err is None), failed=st.get("failed", 0) + (err is not None))
     failed, read = st.get("failed", 0), st.get("ok", 0) + st.get("failed", 0)
     if failed >= 10 and failed > 0.3 * read:
         status(error=f"{failed} of {read} {P.LABEL[site]} pages failed: the site may have changed its pages (see the Refresh log)")
+
+
+def _outcome(run_id: int, pid: str, site: str) -> dict:
+    """What a one-product run ended with on one site, for the screen."""
+    st = PRICE_JOB["sites"][site]
+    if st.get("error"):
+        return {"state": "failed", "detail": st["error"]}
+    status = (_matches().get((pid, site)) or {}).get("status")
+    if st.get("problem") and status != "matched":  # no suggested page could be read: nothing was learned
+        return {"state": "failed", "detail": st["problem"]}
+    snap = one("SELECT ok, error, price FROM price_snapshots WHERE run_id = ? AND product_id = ? AND site = ? ORDER BY fetched_at DESC LIMIT 1", [run_id, pid, site])
+    if status == "review":
+        return {"state": "review", "detail": snap.get("error")}
+    if snap and not snap["ok"]:
+        return {"state": "failed", "detail": snap["error"]}
+    if status == "matched" and snap:
+        return {"state": "priced", "price": snap["price"]} if snap["price"] is not None else {"state": "no_price"}
+    if PRICE_JOB["stop"]:
+        return {"state": "stopped"}
+    return {"state": "not_found" if status in ("none", "rejected") else "unchecked"}
 
 
 def _record_own(run_id: int, products: list[dict]) -> None:
@@ -368,8 +406,9 @@ def _run(run_id: int, sites: list[str], only: set | None, recheck: bool = False,
             beat.start()
             _pull_catalogue()
         products = price_catalogue()
-        _record_own(run_id, [p for p in products if only is None or p["product_id"] in only])
-        _seed_from_sheet(products, _matches())
+        wanted = [p for p in products if only is None or p["product_id"] in only]
+        _record_own(run_id, wanted)
+        _seed_from_sheet(wanted, _matches())
 
         def one_site(site):
             try:
@@ -384,6 +423,12 @@ def _run(run_id: int, sites: list[str], only: set | None, recheck: bool = False,
             list(ex.map(one_site, sites))
         counts = one("""SELECT count(*) AS pages, count(*) FILTER (WHERE ok) AS ok, count(*) FILTER (WHERE NOT ok) AS failed FROM price_snapshots WHERE run_id = ?""", [run_id])
         errs = [v["error"] for v in PRICE_JOB["sites"].values() if v.get("error")] + ([PRICE_JOB["error"]] if PRICE_JOB["error"] else [])
+        for pid in only or ():
+            for site in sites:
+                st = PRICE_JOB["sites"][site]
+                st["result"] = _outcome(run_id, pid, site)
+                if st["result"]["state"] == "failed" and not st.get("error"):
+                    errs.append(f"{P.LABEL[site]}: {st['result']['detail']}")
         final = "stopped" if PRICE_JOB["stop"] else ("done with problems" if errs else "done")
         summary, message = {**counts, "sites": PRICE_JOB["sites"]}, "; ".join(errs)[:500] or None
     except Exception as e:
@@ -413,13 +458,13 @@ def _close_shared(token: str, final: str, summary: dict, message: str | None) ->
         S.STATE["error"] = f"The run is saved here but not all of it has reached Supabase yet ({e}). Press Sync now when you are online."
 
 
-def _take_turn(sites: list[str]) -> tuple[str, str]:
+def _take_turn(scope: str) -> tuple[str, str]:
     """Before a shared run: get up to date and take the lock. Returns (run id in Supabase, lock token); refuses when another computer is refreshing."""
     try:
         S.push()
         S.pull()
         run = S.new_run_id()
-        got = S.acquire(run, ",".join(sites))
+        got = S.acquire(run, scope)
     except S.Unreachable as e:
         raise HTTPException(503, f"{e}. A refresh is not started while the shared prices cannot be reached, so computers do not drift apart. Prices already downloaded can still be viewed.")
     except S.Refused as e:
@@ -430,24 +475,33 @@ def _take_turn(sites: list[str]) -> tuple[str, str]:
     return run, got["token"]
 
 
-def start_price_run(sites=None, only: set | None = None, wait: bool = False, recheck: bool = False) -> dict:
-    """Start a Refresh prices run in the background (wait=True runs it here, for the command line)."""
+def start_price_run(sites=None, product_id: str | None = None, wait: bool = False, recheck: bool = False) -> dict:
+    """Start a Refresh prices run in the background (wait=True runs it here, for the command line).
+    product_id: that product only, searching again where it has no confirmed match."""
     sites = [s for s in (sites or P.SITES) if s in P.SITES]
     with _LOCK:
         if PRICE_JOB["running"]:
             raise HTTPException(409, "Prices are already being refreshed")
-        price_catalogue()  # fails early (409) when the sheet must be pulled again
-        remote_id, token = _take_turn(sites) if S.enabled() else (None, None)
+        products = price_catalogue()  # fails early (409) when the sheet must be pulled again
+        product = None
+        if product_id:
+            product = next(({"product_id": p["product_id"], "name": p["name"]} for p in products if p["product_id"] == product_id), None)
+            if not product:
+                raise HTTPException(404, "unknown product")
+        only = {product_id} if product else None
+        recheck = recheck or bool(product)
+        scope = ",".join(sites) + (f"{ONE}{product_id}" if product else "")
+        remote_id, token = _take_turn(scope) if S.enabled() else (None, None)
         with DB_LOCK:
             cur = core.CON.cursor()
             row = cur.execute("SELECT run_id FROM price_runs WHERE remote_id = ?", [remote_id]).fetchone() if remote_id else None  # already downloaded with the list
             if row:
                 run_id = row[0]
-                cur.execute("UPDATE price_runs SET started_at = now(), status = 'running', sites = ?, host = ? WHERE run_id = ?", [",".join(sites), S.me(), run_id])
+                cur.execute("UPDATE price_runs SET started_at = now(), status = 'running', sites = ?, host = ? WHERE run_id = ?", [scope, S.me(), run_id])
             else:
                 run_id = cur.execute("INSERT INTO price_runs (started_at, status, sites, host, remote_id) VALUES (now(), 'running', ?, ?, ?) RETURNING run_id",
-                                     [",".join(sites), S.me(), remote_id]).fetchone()[0]
-        PRICE_JOB.update(running=True, run_id=run_id, started=datetime.now().isoformat(timespec="seconds"), finished=None, stop=False, error=None, message="",
+                                     [scope, S.me(), remote_id]).fetchone()[0]
+        PRICE_JOB.update(running=True, product=product, run_id=run_id, started=datetime.now().isoformat(timespec="seconds"), finished=None, stop=False, error=None, message="",
                          sites={s: {"phase": "starting", "done": 0, "total": 0, "ok": 0, "failed": 0, "error": None} for s in sites})
     if wait:
         _run(run_id, sites, only, recheck, token)
@@ -458,9 +512,10 @@ def start_price_run(sites=None, only: set | None = None, wait: bool = False, rec
 
 # ---------------------------------------------------------------- API: run control
 @app.post("/api/prices/refresh")
-def prices_refresh(site: str | None = None, recheck: bool = False):
-    """recheck = also search again for everything not available or waiting for review (not what you decided yourself)."""
-    return start_price_run([site] if site else None, recheck=recheck)
+def prices_refresh(site: str | None = None, recheck: bool = False, product_id: str | None = None):
+    """recheck = also search again for everything not available or waiting for review (not what you decided yourself).
+    product_id = refresh that product only (always with recheck)."""
+    return start_price_run([site] if site else None, product_id=product_id, recheck=recheck)
 
 
 @app.post("/api/prices/stop")
@@ -472,7 +527,7 @@ def prices_stop():
 
 @app.get("/api/prices/status")
 def prices_status():
-    last = one("SELECT * FROM price_runs WHERE status <> 'running' ORDER BY started_at DESC, run_id DESC LIMIT 1") if _have("price_runs") else {}
+    last = one(f"SELECT * FROM price_runs WHERE status <> 'running' AND {FULL} ORDER BY started_at DESC, run_id DESC LIMIT 1") if _have("price_runs") else {}
     counts = {r["site"]: r for r in q("""SELECT site, count(*) FILTER (WHERE status = 'matched') AS matched, count(*) FILTER (WHERE status = 'review') AS review,
                                          count(*) FILTER (WHERE status IN ('none', 'rejected')) AS not_found FROM price_matches GROUP BY 1""")} if _have("price_matches") else {}
     try:
@@ -510,8 +565,16 @@ def prices_upload():
 @app.get("/api/prices/runs")
 def prices_runs(limit: int = 20):
     rows = q("SELECT run_id, started_at, finished_at, status, sites, summary, message, host FROM price_runs ORDER BY started_at DESC, run_id DESC LIMIT ?", [max(1, min(limit, 200))])
+    names = {}
+    if any(ONE in (r["sites"] or "") for r in rows):
+        try:
+            names = {p["product_id"]: p["name"] for p in price_catalogue()}
+        except HTTPException:
+            pass  # the sheet must be pulled again: the id is shown instead
     for r in rows:
         r["summary"] = json.loads(r["summary"]) if isinstance(r["summary"], str) else r["summary"]
+        r["sites"], _, pid = (r["sites"] or "").partition(ONE)
+        r["product"] = names.get(pid, pid) if pid else None
     errors = q("""SELECT site, error, count(*) AS n, any_value(url) AS example FROM price_snapshots WHERE NOT ok
                   AND run_id = (SELECT run_id FROM price_snapshots ORDER BY fetched_at DESC LIMIT 1)
                   GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 20""")

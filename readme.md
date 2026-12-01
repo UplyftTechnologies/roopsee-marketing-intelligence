@@ -110,9 +110,14 @@ META_SINCE=2026-06-01                               # optional first day to pull
 
 The **Price intelligence** tab compares every product in the product sheet (`master_products`) with its live **regular** price on
 **Nykaa, Tira and Purplle**: where we are dearer or cheapest, by brand and category, revenue at risk, price-sensitive products, competitors
-out of stock, price changes and history. **Refresh prices** (on the tab) reads the latest prices; from a terminal:
+out of stock, price changes and history. **Refresh all prices** (on the tab) reads the latest prices; from a terminal:
 `.venv/Scripts/python -m mi.cli prices [nykaa|tira|purplle]` (stop the dashboard first, DuckDB has one writer).
 
+- **One product:** the refresh button in a row of the comparison (or in the product's history pop-up) reads only that product and shows
+  the result for each shop. It searches again where there is no confirmed match, uses the stored site product lists however old, and does not
+  wait after a refusal. It takes the same lock as a full refresh, so only one runs at a time, and it never counts as the last full refresh.
+- **Screen:** the comparison marks the cheapest shop price and flags doubtful ones (**Check match**); on phones it lists product cards.
+  The code is in `dashboard/src/pages/Prices.jsx` and `dashboard/src/pages/prices/`.
 - **What is read:** only public product pages and the sitemaps each site lists in its robots.txt (no search pages, no logins), one page at a
   time per site with a 3-4 s pause. A full refresh takes about 15-20 minutes; the first one also loads each site's product list (refreshed weekly).
 - **Matching:** the link in the sheet when it points at the site (nykaaman.com links are read on nykaa.com); else brand + name + size from the
