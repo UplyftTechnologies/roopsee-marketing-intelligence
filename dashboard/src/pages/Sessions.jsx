@@ -3,6 +3,7 @@ import { dt, dur, inr, num, useApi, useFilters, usePageOffset, usePersisted } fr
 import { Badge, Card, Chips, ExportBtn, Loading, Pager, Search, Table, nextSort } from '../ui'
 import { STAGE, STAGE_TONE } from '../shared'
 import BulkExclude from '../components/BulkExclude'
+import FlagRow from '../components/FlagRow'
 import ShareLink from '../components/ShareLink'
 import { Journey } from '../components/profile'
 
@@ -25,20 +26,6 @@ const PRESETS = [
 const STAGE_SHORT = ['Browsed', 'Product', 'Cart', 'Checkout', 'Payment', 'Ordered']
 const TEXT_SORTS = ['name', 'email', 'channel', 'city', 'device', 'campaign', 'pincode']
 const same = (a, b) => a.length === b.length && a.every((x) => b.includes(x))
-
-/** One behaviour as a three-way switch. */
-function FlagRow({ label, hint, state, onChange }) {
-  return (
-    <div className="flag-row" title={hint}>
-      <span className={`flag-name ${state !== 'any' ? 'on' : ''}`}>{label}</span>
-      <span className="seg" role="group" aria-label={label}>
-        {[['any', 'Any'], ['did', 'Did'], ['not', 'Did not']].map(([k, l]) => (
-          <button key={k} type="button" className={state === k ? `on ${k}` : ''} aria-pressed={state === k} onClick={() => onChange(k)}>{l}</button>
-        ))}
-      </span>
-    </div>
-  )
-}
 
 function OrderValue({ r }) {
   if (r.order_value) return <span title={r.order_statuses}><b>{inr(r.order_value)}</b>{r.order_count > 1 ? <span className="muted"> ×{r.order_count}</span> : null}</span>

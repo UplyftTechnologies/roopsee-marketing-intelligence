@@ -5,7 +5,7 @@ import { Gap, RefreshButton, SITES, STATE_TEXT, ShopPrice, Thumb, rowDoubtful, s
 
 const SORTS = [
   ['name', 'Name (A–Z)', null],
-  ['gap', 'Most dearer first', (r) => r.gap],
+  ['gap', 'We cost most extra first', (r) => r.gap],
   ['rupees', 'Biggest rupee difference', (r) => (r.cheapest_price != null && r.our_price != null ? r.our_price - r.cheapest_price : null)],
   ['revenue', 'Highest revenue', (r) => r.revenue],
   ['views', 'Most viewed', (r) => r.views],
@@ -87,7 +87,7 @@ export default function Comparison({ rows, filters, onOpen, onReview }) {
     <>
       <div className="pi-filters">
         <Chips value={pos} onChange={setPos} options={[
-          { value: '', label: `All ${num(scope.length)}` }, { value: 'dearer', label: `We are dearer ${num(count('dearer'))}` }, { value: 'cheaper', label: `We are cheapest ${num(count('cheaper'))}` },
+          { value: '', label: `All ${num(scope.length)}` }, { value: 'dearer', label: `We cost more ${num(count('dearer'))}` }, { value: 'cheaper', label: `We cost less ${num(count('cheaper'))}` },
           { value: 'same', label: `Same price ${num(count('same'))}` }, { value: 'no_data', label: `No competitor price ${num(count('no_data'))}` }]} />
         <div className="pi-filter-row">
           <Search value={search} onChange={setSearch} placeholder="Search a product, brand or product id…" />

@@ -14,9 +14,9 @@ from fastapi import HTTPException
 from .core import DEVICE, app, one, prev_range, q
 
 INR_PER_USD = 88
-CONVERSATIONS_SHOWN = 300
+CONVERSATIONS_SHOWN = 2000  # the inbox filters what it was sent, so send plenty
 SESSION_COLS = ("session_id, started_at, ended_at, duration_s, events, pageviews, channel, source, medium, campaign, city, region, country, device, platform, is_app, ip, "
-                "visitor_key, user_id, stage, f_order, is_excluded")
+                "visitor_key, user_id, stage, f_cart, f_order, is_excluded")
 
 
 def has_chats() -> bool:
@@ -230,7 +230,8 @@ def chats(date_from: str | None = None, date_to: str | None = None, include_excl
             if pid != r["product_id"]:
                 rec[pid] += 1
         c = convs.setdefault(r["conversation"], {"key": r["conversation"], "user_id": None, "guest_session_id": None, "product_id": None, "started_at": r["ts_ist"], "updated_at": r["ts_ist"],
-                                                 "messages": 0, "failed": 0, "thumbs_up": 0, "thumbs_down": 0, "questions": [], "sessions": []})
+                                                 "messages": 0, "failed": 0, "thumbs_up": 0, "thumbs_down": 0, "unanswered": 0, "questions": [], "sessions": [],
+                                                 "topics": [], "recommended": [], "failures": []})
         c["user_id"] = c["user_id"] or r["user_id"]
         c["guest_session_id"] = c["guest_session_id"] or r["guest_session_id"]
         c["product_id"] = c["product_id"] or r["product_id"]
@@ -240,6 +241,9 @@ def chats(date_from: str | None = None, date_to: str | None = None, include_excl
         c["thumbs_up"] += 1 if r["rating"] == 1 else 0
         c["thumbs_down"] += 1 if r["rating"] == -1 else 0
         c["questions"].append(str(r["question"] or "")[:160])
+        c["unanswered"] += 1 if r["could_not_answer"] and not r["error"] else 0
+        for key, found in (("topics", [r["topic"]]), ("failures", [r["failure"]] if r["error"] else []), ("recommended", [p for p in _ids(r["product_ids"]) if p != r["product_id"]])):
+            c[key] += [x for x in found if x and x not in c[key]]
         if r["session_id"] and r["session_id"] not in c["sessions"]:
             c["sessions"].append(r["session_id"])
     days = daily
@@ -259,6 +263,8 @@ def chats(date_from: str | None = None, date_to: str | None = None, include_excl
     returning = _group_shoppers(every, sess)
     for c in every:
         first = next((sess[s] for s in c["sessions"] if s in sess), {})
+        visits = [sess[s] for s in c["sessions"] if s in sess]
+        c.update(carted=any(v["f_cart"] for v in visits), ordered=any(v["f_order"] for v in visits))
         c.update(product_name=_name(c["product_id"], names) if c["product_id"] else None, city=first.get("city"), ip=first.get("ip"), visitor_id=first.get("visitor_key"),
                  channel=first.get("channel"), device=("Android app" if first.get("is_app") else first.get("device")) if first else None)
 
@@ -300,7 +306,7 @@ def chat_conversation(key: str):
             "product_name": _name(prod, names) if prod else None, "person": person or None,
             "sessions": [{**sess[s], "messages": sum(1 for r in rows if r["session_id"] == s)} for s in order if s in sess],
             "turns": [{"id": r["id"], "at": r["ts_ist"], "question": r["question"], "reply": None if r["error"] else readable(r["reply"], names), "error": r["failure"] if r["error"] else None,
-                       "rating": r["rating"], "latency_ms": r["latency_ms"], "tokens": (r["prompt_tokens"] or 0) + (r["completion_tokens"] or 0), "topic": r["topic"],
+                       "rating": r["rating"], "could_not_answer": bool(r["could_not_answer"]) and not r["error"], "latency_ms": r["latency_ms"], "tokens": (r["prompt_tokens"] or 0) + (r["completion_tokens"] or 0), "topic": r["topic"],
                        "outcome": OUTCOMES.get(r.get("outcome")),
                        "products": [_name(p, names) for p in _ids(r["product_ids"]) if p != r["product_id"]], "session_id": r["session_id"], "session_link": r["session_link"]} for r in rows]}
 

@@ -253,7 +253,8 @@ def session_detail(session_id: str):
         sp = one("SELECT coalesce(sum(spend), 0) AS spend, coalesce(sum(link_clicks), 0) AS clicks FROM raw_meta_insights WHERE ad_id = ?", [ad["ad_id"]])
         ad = {**ad, "image": ad_image_url(ad["ad_id"]), "spend": float(sp["spend"] or 0), "clicks": sp["clicks"] or 0,
               "visits": one("SELECT count(*) AS n FROM session_attrib WHERE ad_id = ?", [ad["ad_id"]])["n"]}
-    return {"session": s, "ad": ad or None, "events": events, "pages": pages, "event_types": types, "extra": extra, "orders": orders, "addresses": addresses, "duplicates_hidden": hidden, "chats": chats,
+    from .placements import session_ad
+    return {"session": s, "ad_link": session_ad(session_id), "ad": ad or None, "events": events, "pages": pages, "event_types": types, "extra": extra, "orders": orders, "addresses": addresses, "duplicates_hidden": hidden, "chats": chats,
             "person": {**person, "person_key": pkey} if person else {"person_key": pkey}, "prev": prev_s or None, "next": next_s or None}
 
 

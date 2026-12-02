@@ -2,8 +2,10 @@
 import re
 from fastapi import HTTPException
 
+from . import user_filters as F
 from .core import _csv, app, one, q, ratio, untracked_sales
 from .orders import _order_filter
+from .placements import label as placement_label
 from .sessions import _addresses
 
 
@@ -76,12 +78,14 @@ def person_profile(key: str):
               "seconds": sum(r["duration_s"] or 0 for r in sess), "browsers": len(browsers), "ips": len(ips),
               "devices": len({(r["device"], r["platform"], r["is_app"]) for r in sess})}
     uid = key if re.fullmatch(r"[0-9a-fA-F-]{36}", key or "") else None
-    labels = []
+    labels, label_keys = [], []
     if q("SELECT 1 FROM information_schema.tables WHERE table_name = 'user_labels'"):  # the Audiences › Interest & behaviour group labels (quiz user, makeup user, price range ...)
         from .segments import _label_meta
         meta = _label_meta()
-        labels = [meta.get(r["label_key"], {}).get("title", r["label_key"]) for r in q("SELECT label_key FROM user_labels WHERE person_key = ? AND label_key NOT LIKE 'stage:%' ORDER BY label_key", [key])]
-    return {"person_key": key, "labels": labels, "addresses": _addresses(uid), "profile": profile or None, "totals": totals, "sessions": sess, "browsers": sorted(browsers.values(), key=lambda b: b["last_seen"], reverse=True),
+        label_keys = [{"key": r["label_key"], "title": meta.get(r["label_key"], {}).get("title", r["label_key"])}
+                      for r in q("SELECT label_key FROM user_labels WHERE person_key = ? AND label_key NOT LIKE 'stage:%' ORDER BY label_key", [key])]
+        labels = [x["title"] for x in label_keys]
+    return {"person_key": key, "labels": labels, "label_keys": label_keys, "addresses": _addresses(uid), "profile": profile or None, "totals": totals, "sessions": sess, "browsers": sorted(browsers.values(), key=lambda b: b["last_seen"], reverse=True),
             "ips": ips, "orders": orders, "daily": daily}
 
 
@@ -94,7 +98,10 @@ USER_PRESETS = {"cart_abandoners": "cart_sessions > 0 AND orders = 0", "checkout
                 "has_pincode": "delivery_pincode IS NOT NULL", "saved_address": "has_saved_address"}
 
 
-def _users_where(d_from, d_to, include_excluded, search=None, segment=None, preset=None):
+def _users_where(d_from, d_to, include_excluded, search=None, segment=None, preset=None, filters: dict | None = None, only_excluded: bool = False):
+    if filters and "lastseen" in filters:  # "gone quiet for over 30 days" cannot also mean "active in the report dates"
+        d_from = d_to = None
+    include_excluded = include_excluded or only_excluded
     w = "timezone('Asia/Kolkata', last_seen)::DATE >= ? AND timezone('Asia/Kolkata', first_seen)::DATE <= ?" + ("" if include_excluded else " AND NOT is_excluded")
     a = [d_from or "2000-01-01", d_to or "2999-12-31"]
     if segment:
@@ -107,30 +114,112 @@ def _users_where(d_from, d_to, include_excluded, search=None, segment=None, pres
         like = f"%{search.lower()}%"
         w += " AND (lower(coalesce(name,'')) LIKE ? OR coalesce(phone10,'') LIKE ? OR lower(coalesce(email,'')) LIKE ? OR lower(person_key) LIKE ? OR lower(coalesce(city,'')) LIKE ?)"
         a += [like] * 5
+    if only_excluded:
+        w += " AND is_excluded"
+    if filters:
+        more, margs = F.conditions(filters, include_excluded)
+        w += more
+        a += margs
     return w, a
 
 
 @app.get("/api/users")
 def users(date_from: str | None = None, date_to: str | None = None, include_excluded: bool = False, search: str | None = None,
-          segment: str | None = None, preset: str | None = None, sort: str = "last_seen", direction: str = "desc", limit: int = 50, offset: int = 0):
-    w, a = _users_where(date_from, date_to, include_excluded, search, segment, preset)
+          segment: str | None = None, preset: str | None = None, sort: str = "last_seen", direction: str = "desc", limit: int = 50, offset: int = 0,
+          filters: str | None = None, only_excluded: bool = False):
+    w, a = _users_where(date_from, date_to, include_excluded, search, segment, preset, F.parse(filters), only_excluded)
     order = USER_SORTS.get(sort, "last_seen")
     d = "ASC" if direction.lower() == "asc" else "DESC"
     total = one(f"SELECT count(*) n FROM users_360 WHERE {w}", a)["n"]
     rows = q(f"""SELECT person_key, user_id, name, phone10, email, is_registered, first_seen, last_seen, sessions, first_channel, first_campaign,
         city, state, device, uses_app, cart_sessions, checkout_sessions, orders, revenue, gender, skin_type, age_bucket, segment, is_excluded,
-        delivery_pincode, has_saved_address, ip_city
+        delivery_pincode, has_saved_address, ip_city,
+        CASE WHEN {F.quiz_condition('completed')} THEN 'Completed' WHEN {F.quiz_condition('unfinished')} THEN 'Not finished' END AS quiz
         FROM users_360 WHERE {w} ORDER BY {order} {d} NULLS LAST, last_seen DESC, person_key LIMIT ? OFFSET ?""", [*a, max(1, min(int(limit), 5000)), max(0, offset)])
+    _add_interests(rows)
     segs = q(f"SELECT segment, count(*) n FROM users_360 WHERE {'TRUE' if include_excluded else 'NOT is_excluded'} GROUP BY 1 ORDER BY 2 DESC")
     return {"total": total, "rows": rows, "segments": segs, "untracked": untracked_sales(include_excluded)}
 
 
+def _add_interests(rows: list[dict]) -> None:
+    """The interest, price, concern and behaviour labels of the people on screen, as words (and their keys, so a label can be clicked)."""
+    if not rows or not F.have("user_labels"):
+        return
+    keys = [r["person_key"] for r in rows]
+    got: dict = {}
+    for r in q("""SELECT person_key, label_key FROM user_labels WHERE person_key IN (SELECT unnest(?::VARCHAR[]))
+                  AND label_key NOT LIKE 'stage:%' AND label_key NOT IN ('quiz_taker', 'quiz_dropped') ORDER BY label_key""", [keys]):
+        got.setdefault(r["person_key"], []).append({"key": r["label_key"], "title": F.label_title(r["label_key"])})
+    for r in rows:
+        r["labels"] = got.get(r["person_key"], [])
+        r["interests"] = ", ".join(x["title"] for x in r["labels"])
+
+
+def _facet(sql: str, args, picked, title=str) -> list[dict]:
+    """Choices with their counts; a chosen value with nobody left stays listed, so it can be unchosen."""
+    rows = [r for r in q(sql, args) if r["value"] is not None]
+    have = {r["value"] for r in rows}
+    rows += [{"value": v, "n": 0} for v in (picked or []) if v not in have]
+    return [{**r, "label": "Not known" if r["value"] == F.UNKNOWN else title(r["value"])} for r in rows]
+
+
+@app.get("/api/users/facets")
+def user_facets(date_from: str | None = None, date_to: str | None = None, include_excluded: bool = False, search: str | None = None,
+                preset: str | None = None, filters: str | None = None, only_excluded: bool = False):
+    """What each Users filter offers, counted with all the OTHER filters applied (so a count is what choosing it would show)."""
+    chosen = F.parse(filters)
+
+    def base(name, dated=True):
+        return _users_where(date_from if dated else None, date_to if dated else None, include_excluded, search, None, preset,
+                            {k: v for k, v in chosen.items() if k != name}, only_excluded)
+
+    include_excluded = include_excluded or only_excluded
+
+    out = {}
+    w, a = base("quiz")
+    got = one(f"SELECT {', '.join(f'count(*) FILTER (WHERE {F.quiz_condition(x)}) AS {x}' for x in F.QUIZ)} FROM users_360 WHERE {w}", a)
+    out["quiz"] = [{"value": x, "label": {"completed": "Completed", "unfinished": "Started, not finished", "never": "Never started"}[x], "n": got[x]} for x in F.QUIZ]
+    for name, choices, dated in (("account", {"registered": ("Registered", F.ACCOUNT["registered"]), "anonymous": ("Anonymous", F.ACCOUNT["anonymous"])}, True),
+                                 ("visits", {"once": ("Visited once", F.VISITS["once"]), "returned": ("Came back", F.VISITS["returned"])}, True),
+                                 ("lastseen", {k: (label, F.last_seen_condition(k)) for k, label in (("week", "In the last 7 days"), ("month", "8 to 30 days ago"), ("older", "Over 30 days ago"))}, False)):
+        w, a = base(name, dated)
+        got = one(f"SELECT {', '.join(f'count(*) FILTER (WHERE {sql}) AS {k}' for k, (_, sql) in choices.items())} FROM users_360 WHERE {w}", a)
+        out[name] = [{"value": k, "label": label, "n": got[k]} for k, (label, _) in choices.items()]
+    for name, col in F.COLUMNS.items():
+        w, a = base(name)
+        out[name] = _facet(f"SELECT coalesce(nullif({col}::VARCHAR, ''), '{F.UNKNOWN}') AS value, count(*) AS n FROM users_360 WHERE {w} GROUP BY 1 ORDER BY n DESC, 1 LIMIT 300", a, chosen.get(name))
+    for name in F.LABEL_GROUPS:
+        keys = F.label_keys(name)
+        w, a = base(name)
+        out[name] = _facet(f"""SELECT label_key AS value, count(*) AS n FROM user_labels WHERE label_key IN ({', '.join('?' * len(keys))})
+                               AND person_key IN (SELECT person_key FROM users_360 WHERE {w}) GROUP BY 1 ORDER BY n DESC, 1""", [*keys, *a], chosen.get(name), F.label_title) if keys else []
+    out["placement"] = []
+    if F.have("session_ads"):
+        w, a = base("placement")
+        hidden = "" if include_excluded else " AND NOT s.is_excluded"
+        out["placement"] = _facet(f"""SELECT a.placement AS value, count(DISTINCT coalesce(s.user_id, s.visitor_key)) AS n FROM sessions s JOIN session_ads a USING (session_id)
+                                      WHERE a.placement IS NOT NULL{hidden} AND coalesce(s.user_id, s.visitor_key) IN (SELECT person_key FROM users_360 WHERE {w})
+                                      GROUP BY 1 ORDER BY n DESC, 1""", a, chosen.get("placement"), placement_label)
+    w, a = base("device")
+    out["device"] = _facet(f"SELECT coalesce(device, '{F.UNKNOWN}') AS value, count(*) AS n FROM users_360 WHERE {w} GROUP BY 1 ORDER BY n DESC, 1", a, None)
+    out["device"].insert(0, {"value": F.APP, "label": "Uses the Android app", "n": one(f"SELECT count(*) AS n FROM users_360 WHERE {w} AND coalesce(uses_app, false)", a)["n"]})
+    return out
+
+
 @app.get("/api/users/counts")
-def user_counts(date_from: str | None = None, date_to: str | None = None, include_excluded: bool = False):
-    """Sizes of the one-click presets on the Users tab (person level: someone who later ordered is not an abandoner)."""
-    w, a = _users_where(date_from, date_to, include_excluded)
+def user_counts(date_from: str | None = None, date_to: str | None = None, include_excluded: bool = False, search: str | None = None, filters: str | None = None,
+                only_excluded: bool = False):
+    """Sizes of the quick views on the Users tab (person level: someone who later ordered is not an abandoner)."""
+    chosen = F.parse(filters)
+    w, a = _users_where(date_from, date_to, include_excluded, search, filters=chosen, only_excluded=only_excluded)
     cols = ", ".join(f"count(*) FILTER (WHERE {c}) AS {k}" for k, c in USER_PRESETS.items())
-    return one(f"SELECT count(*) AS total, {cols} FROM users_360 WHERE {w}", a)
+    out = one(f"SELECT count(*) AS total, {cols} FROM users_360 WHERE {w}", a)
+    others = {k: v for k, v in chosen.items() if k not in F.VIEW_KEYS}  # what a quick view leaves in place
+    out["views"] = []
+    for key, label, setting in F.VIEWS:
+        vw, va = _users_where(date_from, date_to, include_excluded, search, filters={**others, **setting}, only_excluded=only_excluded)
+        out["views"].append({"id": key, "label": label, "set": setting, "count": one(f"SELECT count(*) AS n FROM users_360 WHERE {vw}", va)["n"]})
+    return out
 
 
 @app.get("/api/loyalty")

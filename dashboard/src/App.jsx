@@ -46,7 +46,7 @@ const NAV = [
   ['journeys', 'Journeys', 'route', 'Shopper journeys across purchase, login, quiz and support', Journeys, 'Sales & checkout'],
   ['basket', 'Basket & AOV', 'basket', 'What people buy and how to raise order value', Basket, 'Sales & checkout'],
   ['campaigns', 'Campaigns', 'megaphone', 'Which ads and sources are working', Campaigns, 'Acquisition'],
-  ['meta', 'Meta Ads', 'trend', 'Spend from Meta joined to your orders', MetaAds, 'Acquisition'],
+  ['meta', 'Meta Ads', 'trend', 'Where ads were shown, and spend joined to your orders', MetaAds, 'Acquisition'],
   ['deeper', 'Ads & landing pages', 'image', 'What shoppers do after arriving from an ad', Deeper, 'Acquisition'],
   ['map', 'Map', 'map', 'Visits, checkouts and orders by location', MapPage, 'Acquisition'],
   ['users', 'Users', 'users', 'People and where they are in the journey', Users, 'Customers'],

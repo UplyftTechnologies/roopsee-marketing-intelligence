@@ -32,7 +32,7 @@ function Candidate({ r, c, status, disabled, act }) {
           {c.note && <span className="pi-tag warn">{c.note}</span>}
         </div>
       </div>
-      <div className="pi-cand-price">{c.price ? <><b>{inr(c.price)}</b><span className="pi-sub">we are {diffText(r.our_price, c.price)}</span></> : <span className="pi-sub">price not read</span>}</div>
+      <div className="pi-cand-price">{c.price ? <><b>{inr(c.price)}</b><span className="pi-sub">ours: {diffText(r.our_price, c.price)}</span></> : <span className="pi-sub">price not read</span>}</div>
       {status !== 'rejected' && (
         <div className="pi-cand-actions">
           <button type="button" className="btn small primary" disabled={disabled} onClick={() => act(r, 'confirm', c.url)}>Same product</button>
@@ -158,7 +158,7 @@ export default function Review({ onChange, shared, target, products }) {
                               </div>
                             </div>
                             <div className="pi-cand-price">{products.get(r.product_id)?.sites[r.site]?.price != null
-                              ? <><b>{inr(products.get(r.product_id).sites[r.site].price)}</b><span className="pi-sub">we are {diffText(r.our_price, products.get(r.product_id).sites[r.site].price)}</span></>
+                              ? <><b>{inr(products.get(r.product_id).sites[r.site].price)}</b><span className="pi-sub">ours: {diffText(r.our_price, products.get(r.product_id).sites[r.site].price)}</span></>
                               : <span className="pi-sub">no price read</span>}</div>
                             <div className="pi-cand-actions">
                               <button type="button" className="btn small" disabled={disabled} onClick={open}>Update link</button>

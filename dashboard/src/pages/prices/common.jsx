@@ -13,7 +13,7 @@ export const gapTone = (g) => (g == null ? '' : g > 0.01 ? 'bad' : g < -0.01 ? '
 export const diffText = (ours, theirs) => {
   if (ours == null || theirs == null) return ''
   const d = Math.round(ours - theirs)
-  return d > 0 ? `${inr(d)} dearer` : d < 0 ? `${inr(-d)} cheaper` : 'same price'
+  return d > 0 ? `${inr(d)} more` : d < 0 ? `${inr(-d)} less` : 'same price'
 }
 export const age = (t) => {
   if (!t) return ''

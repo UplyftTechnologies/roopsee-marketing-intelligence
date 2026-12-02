@@ -94,7 +94,7 @@ export default function SessionPage() {
           )}
           <AddressCard data={addresses} />
           <Card title="Where they came from">
-            <Facts rows={[['Channel', x.channel], ['Source / medium', `${x.source} / ${x.medium}`], ['Campaign', x.campaign !== '(not set)' ? x.campaign : null], ['Ad content', extra.utm_content], ['Search term', extra.utm_term],
+            <Facts rows={[['Channel', x.channel], ['Source / medium', `${x.source} / ${x.medium}`], ['Campaign', x.campaign !== '(not set)' ? x.campaign : null], ['Ad placement', s.data.ad_link?.placement || (x.channel === 'Paid Meta' ? 'Not recorded' : null)], ['Ad audience', s.data.ad_link?.audience], ['Ad format', s.data.ad_link?.media], ['Ad content', extra.utm_content], ['Search term', extra.utm_term],
               ['Referrer', extra.referrer], ['Landing page', <span className="mono" key="l">{pretty(x.landing_path)}</span>], ['Click id', x.has_gclid ? 'Google click id (gclid)' : x.has_fbclid ? 'Meta click id (fbclid)' : null]]} />
           </Card>
           <Card title="Device & place">

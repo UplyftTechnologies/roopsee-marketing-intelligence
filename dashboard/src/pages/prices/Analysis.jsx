@@ -10,8 +10,8 @@ const productCols = (extra = []) => [
   ...extra,
 ]
 
-const PARTS = [['cheaper', 'We are cheapest', 'good'], ['same', 'Same price', 'same'], ['dearer', 'We are dearer', 'bad']]
-/** A bar split into cheapest / same / dearer. With onPick, each part and its caption open the matching products. */
+const PARTS = [['cheaper', 'We cost less', 'good'], ['same', 'Same price', 'same'], ['dearer', 'We cost more', 'bad']]
+/** A bar split into we cost less / same / more. With onPick, each part and its caption open the matching products. */
 function Split({ values, onPick }) {
   const total = values.cheaper + values.same + values.dearer
   if (!total) return null
@@ -53,17 +53,17 @@ export default function Analysis({ rev, onOpen, onPosition }) {
             </Card>
             <div className="kpis">
               <Kpi label="Products compared" value={num(k.compared)} note={`of ${num(k.products)} in the product sheet`} />
-              <Kpi label="We are cheapest (or equal)" value={pct(k.cheapest_share, 0)} note={`${num(k.cheaper)} cheaper · ${num(k.same)} same`} />
-              <Kpi label="Dearer by more than 10%" value={num(k.dearer_10)} note={`of ${num(k.dearer)} where we are dearer`} />
+              <Kpi label="We cost the same or less" value={pct(k.cheapest_share, 0)} note={`${num(k.cheaper)} less · ${num(k.same)} same`} />
+              <Kpi label="We cost over 10% more" value={num(k.dearer_10)} note={`of ${num(k.dearer)} where we cost more`} />
               <Kpi label="Typical gap" value={gapText(k.median_gap)} note="our price against the cheapest competitor (median)" />
             </div>
             <Card title="Against each site" sub="products priced on each site · gap = our price against that site's (median) · discount = (MRP − price) / MRP on the same products">
               <Table id="prices-sites" rows={d.sites} cols={[
                 { label: 'Site', key: 'label' }, { label: 'Priced', num: true, render: (r) => num(r.priced) }, { label: 'To review', num: true, render: (r) => num(r.review) },
                 { label: 'Not available', num: true, render: (r) => num(r.not_available) }, { label: 'Not checked', num: true, hidden: true, render: (r) => num(r.unchecked) },
-                { label: 'Cheapest / same / dearer', render: (r) => <div className="pi-sitesplit"><Split values={{ cheaper: r.we_cheaper, dearer: r.we_dearer, same: Math.max(0, r.priced - r.we_cheaper - r.we_dearer) }} /></div> },
+                { label: 'Less / same / more', render: (r) => <div className="pi-sitesplit"><Split values={{ cheaper: r.we_cheaper, dearer: r.we_dearer, same: Math.max(0, r.priced - r.we_cheaper - r.we_dearer) }} /></div> },
                 { label: 'Our typical gap', num: true, render: (r) => <Badge tone={gapTone(r.median_gap)}>{gapText(r.median_gap)}</Badge> },
-                { label: 'We are dearer', num: true, render: (r) => num(r.we_dearer) }, { label: 'We are cheaper', num: true, render: (r) => num(r.we_cheaper) },
+                { label: 'We cost more', num: true, render: (r) => num(r.we_dearer) }, { label: 'We cost less', num: true, render: (r) => num(r.we_cheaper) },
                 { label: 'Their discount', num: true, render: (r) => pct(r.their_discount, 0) }, { label: 'Our discount', num: true, render: (r) => pct(r.our_discount, 0) },
                 { label: 'With an offer price', num: true, hidden: true, render: (r) => num(r.with_offer) }]} />
             </Card>
@@ -71,13 +71,13 @@ export default function Analysis({ rev, onOpen, onPosition }) {
             {list === 'risk' && (
               <Card title="Revenue at risk" sub="products where a competitor is cheaper, ranked by our own revenue and views in the dates at the top"
                 right={<ExportBtn name="prices-at-risk" rows={d.at_risk} fields={[['Product', 'name'], ['Brand', 'brand'], ['Our price', 'our_price'], ['Cheapest', 'cheapest_price'], ['Site', 'cheapest_site'], ['Gap', 'gap'], ['Cut needed', 'saving_needed'], ['Revenue', 'revenue'], ['Views', 'views']]} />}>
-                <Table key="risk" id="prices-risk" scroll rows={d.at_risk} onRow={open} resetKey="risk" empty="No product that sells or gets views is dearer than a competitor." cols={productCols([
+                <Table key="risk" id="prices-risk" scroll rows={d.at_risk} onRow={open} resetKey="risk" empty="No product that sells or gets views is priced above a competitor." cols={productCols([
                   { label: 'Cut to match', num: true, sortBy: 'saving_needed', render: (r) => inr(r.saving_needed) }, { label: 'Revenue', num: true, sortBy: 'revenue', render: (r) => inr(r.revenue) },
                   { label: 'Views', num: true, sortBy: 'views', render: (r) => num(r.views) }])} />
               </Card>
             )}
             {list === 'sensitive' && (
-              <Card title="Price-sensitive products" sub={`viewed 20+ times, added to cart less than our average (${pct(d.cart_rate, 1)}) and dearer than a competitor: the best repricing candidates`}>
+              <Card title="Price-sensitive products" sub={`viewed 20+ times, added to cart less than our average (${pct(d.cart_rate, 1)}) and priced above a competitor: the best repricing candidates`}>
                 <Table key="sensitive" id="prices-sensitive" scroll rows={d.price_sensitive} onRow={open} resetKey="sensitive" empty="None right now." cols={productCols([
                   { label: 'Views', num: true, sortBy: 'views', render: (r) => num(r.views) }, { label: 'Cart rate', num: true, sortBy: 'cart_rate', render: (r) => pct(r.cart_rate, 1) }])} />
               </Card>
@@ -92,15 +92,15 @@ export default function Analysis({ rev, onOpen, onPosition }) {
               </Card>
             )}
             <Chips value={group} onChange={setGroup} options={GROUPS} />
-            <Card title={group === 'brand' ? 'By brand' : 'By category'} sub="price index: 100 = same as the cheapest competitor, above 100 = we are dearer (median of the products)">
+            <Card title={group === 'brand' ? 'By brand' : 'By category'} sub="price index: 100 = same as the cheapest competitor, above 100 = we cost more (median of the products)">
               {group === 'brand' ? (
                 <Table key="brand" id="prices-brand" scroll rows={d.by_brand} resetKey="brand" cols={[{ label: 'Brand', key: 'name' }, { label: 'Products', num: true, sortBy: 'products', render: (r) => num(r.products) },
                   { label: 'Price index', num: true, sortBy: 'index', render: (r) => <Badge tone={r.index > 101 ? 'bad' : r.index < 99 ? 'good' : ''}>{r.index}</Badge> },
-                  { label: 'We are dearer', num: true, sortBy: 'dearer', render: (r) => num(r.dearer) }, { label: 'Our revenue', num: true, sortBy: 'revenue', render: (r) => inr(r.revenue) }]} />
+                  { label: 'We cost more', num: true, sortBy: 'dearer', render: (r) => num(r.dearer) }, { label: 'Our revenue', num: true, sortBy: 'revenue', render: (r) => inr(r.revenue) }]} />
               ) : (
                 <Table key="category" id="prices-cat" rows={d.by_category} cols={[{ label: 'Category', key: 'name' }, { label: 'Products', num: true, render: (r) => num(r.products) },
                   { label: 'Price index', num: true, sortBy: 'index', render: (r) => <Badge tone={r.index > 101 ? 'bad' : r.index < 99 ? 'good' : ''}>{r.index}</Badge> },
-                  { label: 'We are dearer', num: true, render: (r) => num(r.dearer) }]} />
+                  { label: 'We cost more', num: true, render: (r) => num(r.dearer) }]} />
               )}
             </Card>
           </>

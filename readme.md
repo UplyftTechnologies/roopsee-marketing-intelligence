@@ -106,10 +106,16 @@ META_SINCE=2026-06-01                               # optional first day to pull
 - An ad account can be readable without appearing in the token's account list (for example a boosted-Instagram-post account). If a campaign id in your UTM tags is not matched, look it up in the Graph API and add its account to `META_AD_ACCOUNT_IDS`.
 - Campaign matching uses the id in `utm_campaign` (or the ad-set / ad id). Put this in each ad's URL parameters so every click carries real ids: `utm_source=facebook&utm_medium=paid_social&utm_campaign={{campaign.id}}&utm_content={{ad.id}}&utm_term={{adset.id}}`
 
+## Meta ad placements
+
+**Meta Ads → Ad placements** shows where on Facebook and Instagram your ads were shown (Reels, Feed, Stories …) and what those visitors did, with
+filters for placement, app, audience, image or video, campaign, ad set and ad. It reads the parameters on your ad links (`placement={{placement}}`,
+`audience=`, `media_type=`) from the event data; no Meta token is needed. The rebuild (`mi/placement_sql.py`) makes the `session_ads` table.
+
 ## Price intelligence (competitor prices)
 
 The **Price intelligence** tab compares every product in the product sheet (`master_products`) with its live **regular** price on
-**Nykaa, Tira and Purplle**: where we are dearer or cheapest, by brand and category, revenue at risk, price-sensitive products, competitors
+**Nykaa, Tira and Purplle**: where we cost more or less, by brand and category, revenue at risk, price-sensitive products, competitors
 out of stock, price changes and history. **Refresh all prices** (on the tab) reads the latest prices; from a terminal:
 `.venv/Scripts/python -m mi.cli prices [nykaa|tira|purplle]` (stop the dashboard first, DuckDB has one writer).
 

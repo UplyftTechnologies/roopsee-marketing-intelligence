@@ -421,16 +421,6 @@ tr.click:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px;
 .card-head { flex-wrap: wrap; }
 .card-head > div:first-child { flex: 1 1 240px; min-width: 0; }
 
-/* Roop chats: returning shoppers */
-.returning { display: grid; gap: 4px; max-height: 420px; overflow: auto; margin-bottom: 6px; }
-.ret-group { border: 1px solid var(--grid); border-radius: 8px; }
-.ret-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; border: 0; background: none; padding: 8px 10px; cursor: pointer; color: inherit; text-align: left; font-size: 13px; }
-.ret-head:hover { background: var(--hover); }
-.ret-chats { display: grid; gap: 2px; padding: 0 10px 8px 26px; }
-.ret-chat { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; border: 0; background: none; color: inherit; text-align: left; padding: 5px 6px; border-radius: 6px; cursor: pointer; font-size: 12.5px; }
-.ret-chat:hover, .ret-chat.on { background: var(--accent-soft); }
-@media (max-width: 700px) { .ret-chat { grid-template-columns: minmax(0, 1fr); } }
-
 /* ---------- one session: events on the left, what is known about the visit on the right ---------- */
 .sess-layout { display: grid; grid-template-columns: minmax(0, 1fr) clamp(320px, 25vw, 440px); gap: 14px; align-items: start; }
 .sess-main { min-width: 0; position: sticky; top: calc(var(--topbar-h, 56px) + 10px); }  /* the events stay in view while the right column scrolls by */

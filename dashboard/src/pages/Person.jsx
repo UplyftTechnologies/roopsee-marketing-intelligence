@@ -4,6 +4,8 @@ import { api, day, dt, dur, inr, num, useApi, useFilters } from '../api'
 import { Badge, Card, ExportBtn, axis, chartTip, Table } from '../ui'
 import { AddressCard, CopyBtn, ExcludeMenu, Journey, SessionTimeline } from '../components/profile'
 import Icon from '../components/Icon'
+import { labelFilter } from '../components/userFilterModel'
+import '../components/filters.css'
 
 const IST = { timeZone: 'Asia/Kolkata' }
 const hourOf = (v) => parseInt(new Date(v).toLocaleString('en-GB', { ...IST, hour: '2-digit', hour12: false }), 10) % 24
@@ -65,6 +67,7 @@ export default function Person() {
   const first = d.sessions[d.sessions.length - 1]?.started_at
   const last = d.sessions[0]?.started_at
   const userId = p.is_registered ? p.user_id : null
+  const tag = (filters, text, tone) => <button type="button" className="label-btn" key={text} title={`Show all users: ${text}`} onClick={() => f.go('users', { filters })}><Badge tone={tone}>{text}</Badge></button>
 
   return (
     <>
@@ -77,12 +80,12 @@ export default function Person() {
             {[p.phone10, p.email, [p.city, p.state].filter(Boolean).join(', ')].filter(Boolean).join(' · ') || 'No contact details on file'}
           </div>
           <div className="chip-row" style={{ marginTop: 6 }}>
-            {p.segment && <Badge>{p.segment}</Badge>}
-            {(d.labels || []).map((t) => <Badge key={t} tone="good">{t}</Badge>)}
-            <Badge tone={p.is_registered ? 'good' : ''}>{p.is_registered ? 'Registered' : 'Anonymous'}</Badge>
+            {p.segment && tag({ segment: [p.segment] }, p.segment)}
+            {(d.label_keys || []).map((l) => tag(labelFilter(l.key), l.title, 'good'))}
+            {tag({ account: [p.is_registered ? 'registered' : 'anonymous'] }, p.is_registered ? 'Registered' : 'Anonymous', p.is_registered ? 'good' : '')}
             {p.is_excluded && <Badge tone="bad">Excluded from analytics</Badge>}
-            {p.first_channel && <Badge>First seen via {p.first_channel}</Badge>}
-            {p.age_bucket && <Badge>{p.age_bucket}</Badge>}{p.skin_type && <Badge>{p.skin_type}</Badge>}
+            {p.first_channel && tag({ channel: [p.first_channel] }, `First seen via ${p.first_channel}`)}
+            {p.age_bucket && tag({ age: [p.age_bucket] }, p.age_bucket)}{p.skin_type && tag({ skin: [p.skin_type] }, p.skin_type)}
           </div>
         </div>
         <ExportBtn name="person-sessions" rows={d.sessions} fields={[['Started', 'started_at'], ['Seconds', 'duration_s'], ['Events', 'events'], ['Journey', 'key_events'], ['Channel', 'channel'], ['Campaign', 'campaign'], ['Device', 'device'], ['Browser', 'browser'], ['City', 'city'], ['IP', 'ip'], ['Session id', 'session_id']]} />

@@ -1,0 +1,41 @@
+/* Multi-choice filters (components/MultiSelect.jsx), used by Meta ad placements and Users. */
+.fs-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.fs-btn { display: inline-flex; align-items: center; gap: 6px; }
+.fs-count { padding: 0 6px; border-radius: 9px; background: var(--accent); color: var(--accent-ink); font-size: 11px; line-height: 16px; }
+.fs-panel { display: grid; gap: 6px; }
+.fs-panel .field { width: 100%; }
+.fs-list { display: grid; gap: 1px; max-height: min(320px, 48vh); overflow: auto; }
+.fs-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 6px; font-size: 13px; cursor: pointer; }
+.fs-item:hover { background: var(--hover); }
+.fs-item span { overflow-wrap: anywhere; line-height: 1.35; }
+.fs-item small { color: var(--text-muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.fs-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.fs-tag { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 2px 9px; border: 0; border-radius: 12px; background: var(--accent-soft); color: var(--accent); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.fs-tag:hover { text-decoration: line-through; }
+.fs-clear { border: 0; background: none; color: var(--accent); font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; }
+.fs-clear:hover { text-decoration: underline; }
+
+/* the Users filter panel (the grid and switches are the Sessions ones, from theme.css) */
+.uf-panel .flag-row { min-height: 34px; }
+.uf-panel .seg { flex: none; }
+.uf-panel .seg button { padding-inline: 9px; white-space: nowrap; }
+.uf-stack { display: grid; align-content: start; gap: 18px; min-width: 0; }
+.uf-range.uf-dates { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.uf-dates .flag-name { grid-column: 1 / -1; }
+.uf-panel .fs-btn { max-width: 190px; font-size: 12px; padding: 2px 10px; }
+.fs-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.uf-range { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 6px; padding: 4px 0; border-bottom: 1px solid var(--grid); }
+.uf-range .field { width: 100%; min-width: 0; padding: 3px 6px; font-size: 12px; }
+.uf-range input[type='date'] { padding: 2px 4px; }
+@media (max-width: 700px) {
+  .uf-panel { grid-template-columns: minmax(0, 1fr); }
+  .uf-views { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; }
+  .uf-views > * { flex: none; }
+  .uf-range { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .uf-range .flag-name { grid-column: 1 / -1; }
+}
+
+/* a label that opens the users carrying it */
+.label-btn { display: inline-flex; max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: 999px; }
+.label-btn:hover .badge, .label-btn:hover.label-text { text-decoration: underline; }
+.label-list { display: flex; flex-wrap: wrap; gap: 4px; max-width: 240px; }
