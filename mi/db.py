@@ -62,6 +62,7 @@ RAW_SCHEMAS = {
         "account_id": "VARCHAR", "entity_type": "VARCHAR", "entity_id": "VARCHAR", "name": "VARCHAR", "campaign_id": "VARCHAR", "adset_id": "VARCHAR",
         "status": "VARCHAR", "effective_status": "VARCHAR", "objective": "VARCHAR", "daily_budget": "DOUBLE", "lifetime_budget": "DOUBLE",
         "thumbnail_url": "VARCHAR", "image_url": "VARCHAR", "created_time": "TIMESTAMPTZ",
+        "object_type": "VARCHAR", "video_id": "VARCHAR", "product_set_id": "VARCHAR",
     },
     "raw_customer_address": {
         "id": "BIGINT", "user_id": "VARCHAR", "city": "VARCHAR", "state": "VARCHAR", "pincode": "VARCHAR",

@@ -112,6 +112,12 @@ META_SINCE=2026-06-01                               # optional first day to pull
 filters for placement, app, audience, image or video, campaign, ad set and ad. It reads the parameters on your ad links (`placement={{placement}}`,
 `audience=`, `media_type=`) from the event data; no Meta token is needed. The rebuild (`mi/placement_sql.py`) makes the `session_ads` table.
 
+## Meta ad performance map
+
+**Meta Ads → Performance map** draws every ad that spent in the dates as its picture, by spend (across) and purchases (up), with a switch for Meta add-to-carts or your own
+orders and cart visits, filters by campaign, ad set, ad type and active ads, and a daily chart for the ad you click. It needs the Meta sync (`META_ACCESS_TOKEN`);
+ad types come from the creative (`mi/meta_map.py`).
+
 ## Price intelligence (competitor prices)
 
 The **Price intelligence** tab compares every product in the product sheet (`master_products`) with its live **regular** price on

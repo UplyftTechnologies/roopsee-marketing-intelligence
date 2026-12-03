@@ -133,6 +133,12 @@ const SECTIONS = [
     ['Last seen and visit pattern', 'Last seen counts back from the latest day of data (7 days, 8 to 30, over 30) and looks across all time, so the dates at the top are not applied. Visit pattern: visited once, or came back.'],
     ['Clicking a label', 'A label on a person’s page opens the users who carry it; a label, quiz state or source in the Users table narrows the list to it.'],
   ]],
+  ['Ad performance map', [
+    ['What it shows', 'Meta Ads → Performance map: every ad that spent money in the dates, drawn as its picture: spend across, results up, both on a log scale, with a separate row for ads with no result. Bigger pictures spent more. Pictures that would cover each other are nudged up or down a little within their level.'],
+    ['Whose numbers', 'Meta purchases and add-to-carts are Meta’s own counts. Your orders and cart visits are from your tracking: visits tied to the ad by its id or name in the link, and orders credited like everywhere else. The two rarely agree.'],
+    ['#1 and the biggest ads', '#1 is the ad with the most results on the chosen measure (among equals, the one that spent least). “10 biggest ads” is the share of the shown spend taken by the ten ads that spent most.'],
+    ['Ad types', 'Video: the creative has a video. Catalogue: a product-set ad. Image or carousel: the rest. Read from Meta by Sync Meta now.'],
+  ]],
   ['Meta ad placements', [
     ['Where it comes from', 'The parameters on your own ad links: placement= (where Meta showed the ad), audience=, media_type= and the campaign, ad set and ad. They are read from the visit’s events by the rebuild (Refresh dashboard). Meta’s spend and impressions per placement are not included.'],
     ['Not recorded, cut off, not filled in', '“Not recorded”: a Meta ad visit whose link named no placement (links began carrying it in November 2026). “Cut-off link”: only the start of a placement name arrived. “Not filled in by Meta”: the link still held {{placement}}. None of these are guessed.'],

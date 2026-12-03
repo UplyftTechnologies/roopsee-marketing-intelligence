@@ -1,0 +1,49 @@
+/* Meta Ads -> Performance map (pages/MetaMap.jsx and pages/map/). Colours come from the theme tokens. */
+.mm-toggle { display: inline-flex; align-items: center; gap: 5px; color: var(--text-secondary); font-size: 12px; cursor: pointer; }
+.mm-top { display: grid; padding: 6px 14px; border-radius: 8px; background: var(--good-bg); }
+.mm-top span { color: var(--text-secondary); font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.mm-top b { color: var(--good); font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+.mm-chart { position: relative; width: 100%; }
+.mm-chart svg { display: block; overflow: visible; }
+.mm-grid { stroke: var(--grid); stroke-width: 1; }
+.mm-zero { fill: var(--surface-2); opacity: .55; }
+.mm-tick { fill: var(--text-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.mm-dot { cursor: pointer; }
+.mm-dot:focus { outline: none; }
+.mm-ring { stroke-width: 2.5; }
+.mm-dot.selected .mm-ring, .mm-dot:focus-visible .mm-ring { stroke-width: 4.5; }
+.mm-letter { fill: var(--text-secondary); font-size: 10px; font-weight: 600; }
+.mm-leader rect { fill: var(--text-primary); }
+.mm-leader text { fill: var(--surface-1); font-size: 11.5px; font-weight: 600; }
+
+.mm-tip { position: absolute; z-index: 5; display: grid; gap: 4px; width: 260px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-1); box-shadow: var(--shadow); font-size: 12px; pointer-events: none; overflow-wrap: anywhere; }
+.mm-tip > span { color: var(--text-muted); font-size: 11.5px; }
+.mm-tip dl { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; margin: 2px 0 0; }
+.mm-tip dt { color: var(--text-secondary); }
+.mm-tip dd { margin: 0; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+.mm-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 10px 0 6px; font-size: 12.5px; }
+.mm-key { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+button.mm-key { padding: 2px 4px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; cursor: pointer; }
+button.mm-key:hover { background: var(--hover); }
+button.mm-key.off { opacity: .45; text-decoration: line-through; }
+.mm-key i { width: 11px; height: 11px; border-radius: 3px; flex: none; }
+
+.mm-panel { display: grid; grid-template-columns: minmax(180px, 260px) minmax(0, 1fr); gap: 18px; }
+.mm-shot { display: grid; align-content: start; gap: 8px; }
+.mm-shot img { width: 100%; max-height: 320px; object-fit: contain; border-radius: 8px; background: var(--surface-2); }
+.mm-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 14px; margin: 0 0 12px; }
+.mm-facts dt { color: var(--text-muted); font-size: 11.5px; }
+.mm-facts dd { margin: 0; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+.mm-name { display: flex; align-items: center; gap: 8px; width: clamp(190px, 24vw, 340px); }
+.mm-name img, .mm-name > span { flex: none; width: 34px; height: 34px; border-radius: 5px; object-fit: cover; background: var(--surface-2); }
+.mm-name > div { min-width: 0; }
+.mm-name .muted { font-size: 11.5px; }
+
+@media (max-width: 800px) {
+  .mm-panel { grid-template-columns: minmax(0, 1fr); }
+  .mm-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mm-name { width: 170px; }
+}

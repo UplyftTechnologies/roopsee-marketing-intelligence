@@ -20,9 +20,12 @@ from .extract import _frame, _insert
 
 DEFAULT_VERSION = "v25.0"
 LOOKBACK_DAYS = 7
+UNLISTED_MAX = 300  # archived ads asked for one by one in a sync
 IST = timezone(timedelta(hours=5, minutes=30))
 INSIGHT_FIELDS = ("date_start,account_id,campaign_id,campaign_name,adset_id,adset_name,ad_id,ad_name,spend,impressions,reach,frequency,clicks,"
                   "inline_link_clicks,ctr,cpc,cpm,actions,action_values")
+AD_FIELDS = ("id,name,adset_id,campaign_id,status,effective_status,created_time,"
+             "creative.thumbnail_width(400).thumbnail_height(400){thumbnail_url,image_url,object_type,video_id,product_set_id}")
 # omni_* are Meta's de-duplicated totals across web / app / offline; fall back to the plain type
 ACTION_KEYS = {"purchases": ("omni_purchase", "purchase"), "add_to_cart": ("omni_add_to_cart", "add_to_cart"),
                "initiate_checkout": ("omni_initiated_checkout", "initiate_checkout"), "view_content": ("omni_view_content", "view_content"),
@@ -123,18 +126,27 @@ class MetaClient:
         out = []
         specs = {"campaign": ("campaigns", "id,name,status,effective_status,objective,daily_budget,lifetime_budget,created_time"),
                  "adset": ("adsets", "id,name,campaign_id,status,effective_status,daily_budget,lifetime_budget,created_time"),
-                 "ad": ("ads", "id,name,adset_id,campaign_id,status,effective_status,created_time,creative.thumbnail_width(400).thumbnail_height(400){thumbnail_url,image_url}")}
+                 "ad": ("ads", AD_FIELDS)}
         for kind, (edge, fields) in specs.items():
-            for e in self.pages(f"{account}/{edge}", {"fields": fields, "limit": 200}):
-                out.append({
-                    "account_id": account, "entity_type": kind, "entity_id": e.get("id"), "name": e.get("name"),
-                    "campaign_id": e.get("campaign_id") or (e.get("id") if kind == "campaign" else None), "adset_id": e.get("adset_id") or (e.get("id") if kind == "adset" else None),
-                    "status": e.get("status"), "effective_status": e.get("effective_status"), "objective": e.get("objective"),
-                    "daily_budget": _f(e.get("daily_budget")) / 100 if e.get("daily_budget") else None,  # Meta reports minor units
-                    "lifetime_budget": _f(e.get("lifetime_budget")) / 100 if e.get("lifetime_budget") else None,
-                    "thumbnail_url": ((e.get("creative") or {}).get("thumbnail_url")), "image_url": ((e.get("creative") or {}).get("image_url")), "created_time": e.get("created_time"),
-                })
+            out += [_entity(e, kind, account) for e in self.pages(f"{account}/{edge}", {"fields": fields, "limit": 200})]
         return out
+
+    def ad(self, ad_id: str, account: str) -> dict:
+        """One ad by its id: archived ads are left out of the account's list but answer when asked for."""
+        return _entity(self._get(f"{self.base}/{ad_id}", {"fields": AD_FIELDS}, retries=3), "ad", account)
+
+
+def _entity(e: dict, kind: str, account: str) -> dict:
+    creative = e.get("creative") or {}
+    return {
+        "account_id": account, "entity_type": kind, "entity_id": e.get("id"), "name": e.get("name"),
+        "campaign_id": e.get("campaign_id") or (e.get("id") if kind == "campaign" else None), "adset_id": e.get("adset_id") or (e.get("id") if kind == "adset" else None),
+        "status": e.get("status"), "effective_status": e.get("effective_status"), "objective": e.get("objective"),
+        "daily_budget": _f(e.get("daily_budget")) / 100 if e.get("daily_budget") else None,  # Meta reports minor units
+        "lifetime_budget": _f(e.get("lifetime_budget")) / 100 if e.get("lifetime_budget") else None,
+        "thumbnail_url": creative.get("thumbnail_url"), "image_url": creative.get("image_url"), "created_time": e.get("created_time"),
+        "object_type": creative.get("object_type"), "video_id": creative.get("video_id"), "product_set_id": creative.get("product_set_id"),
+    }
 
 
 def parse_insight(r: dict, account: str) -> dict:
@@ -179,13 +191,30 @@ def sync(con, full: bool = False) -> dict:
         with DB_LOCK:
             con.execute("DELETE FROM raw_meta_insights WHERE account_id = ? AND date >= ?", [acc, since]).fetchall()
         _insert(con, "raw_meta_insights", _frame(rows, RAW_SCHEMAS["raw_meta_insights"]), ignore=False)
-        _log(f"{acc}: {len(ents)} campaigns/ad sets/ads, {len(rows)} daily ad rows since {since}")
+        archived = _unlisted_ads(c, con, acc)
+        _log(f"{acc}: {len(ents)} campaigns/ad sets/ads and {archived} archived ads, {len(rows)} daily ad rows since {since}")
         total += len(rows)
     with DB_LOCK:
         con.execute("INSERT OR REPLACE INTO etl_meta VALUES ('meta_last_sync', ?)", [datetime.now().isoformat(timespec="seconds")]).fetchall()
         con.execute("INSERT OR REPLACE INTO etl_meta VALUES ('meta_accounts', ?)", [json.dumps(accounts)]).fetchall()
         con.execute("DELETE FROM etl_meta WHERE k = 'meta_last_error'").fetchall()
     return {"accounts": accounts, "rows": total}
+
+
+def _unlisted_ads(c: MetaClient, con, account: str) -> int:
+    """Ads that spent money but are not in the account's ad list (archived): ask for each, so they keep their name, picture and kind."""
+    with DB_LOCK:
+        ids = [r[0] for r in con.execute("""SELECT DISTINCT ad_id FROM raw_meta_insights WHERE account_id = ? AND ad_id IS NOT NULL
+                                            AND ad_id NOT IN (SELECT entity_id FROM raw_meta_entities WHERE entity_type = 'ad' AND entity_id IS NOT NULL) ORDER BY 1""", [account]).fetchall()]
+    got = []
+    for ad_id in ids[:UNLISTED_MAX]:
+        try:
+            got.append(c.ad(ad_id, account))
+        except MetaError as e:  # deleted for good, or no longer ours to read: the rest of the sync goes on
+            _log(f"ad {ad_id} could not be read: {redact(e)[:120]}")
+    if got:
+        _insert(con, "raw_meta_entities", _frame(got, RAW_SCHEMAS["raw_meta_entities"]), ignore=False)
+    return len(got)
 
 
 def record_error(con, err: Exception) -> None:
