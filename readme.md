@@ -114,8 +114,8 @@ filters for placement, app, audience, image or video, campaign, ad set and ad. I
 
 ## Meta ad performance map
 
-**Meta Ads → Performance map** draws every ad that spent in the dates as its picture, by spend (across) and purchases (up), with a switch for Meta add-to-carts or your own
-orders and cart visits, filters by campaign, ad set, ad type and active ads, and a daily chart for the ad you click. It needs the Meta sync (`META_ACCESS_TOKEN`);
+**Meta Ads → Performance map** draws every ad that spent in the dates as its picture, by spend (across) and a measure you choose (up): web visits, quiz, funnel, clicks,
+engagement, rates and costs (`dashboard/src/pages/map/metrics.js`), filters by campaign, ad set, ad type and active ads, and a daily chart for the ad you click. It needs the Meta sync (`META_ACCESS_TOKEN`);
 ad types come from the creative (`mi/meta_map.py`).
 
 ## From a pain point to the visits

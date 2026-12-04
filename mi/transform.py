@@ -340,9 +340,10 @@ a AS (
     last(pincode_ev ORDER BY ts) FILTER (WHERE pincode_ev IS NOT NULL) AS pincode,
     last(addr_city_ev ORDER BY ts) FILTER (WHERE addr_city_ev IS NOT NULL) AS addr_city,
     last(addr_state_ev ORDER BY ts) FILTER (WHERE addr_state_ev IS NOT NULL) AS addr_state,
-    bool_or(event_name LIKE 'clicked\\_%' ESCAPE '\\' OR event_name IN ('ui_clicked','page_scrolled','scroll_depth','searchbar_typed','add_to_cart')
+    -- coalesce: most events have no event_key, which leaves the test NULL; a visit of only such events did nothing, it is not "unknown"
+    coalesce(bool_or(event_name LIKE 'clicked\\_%' ESCAPE '\\' OR event_name IN ('ui_clicked','page_scrolled','scroll_depth','searchbar_typed','add_to_cart')
             OR event_key IN ('add_to_cart','view_cart','checkout_view','pay_started','order_placed','quiz_started','quiz_completed',
-                             'login','search','wishlist','assistant','address')) AS f_interact
+                             'login','search','wishlist','assistant','address')), false) AS f_interact
   FROM events_base GROUP BY 1),
 b AS (
   SELECT a.*, keys.key_events, coalesce(gp.active_s, 0) AS active_s,

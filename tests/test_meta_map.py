@@ -2,6 +2,7 @@
 
 Run:  .venv\\Scripts\\python -m unittest tests.test_meta_map -v
 """
+import json
 import os
 import sys
 import unittest
@@ -76,12 +77,17 @@ class Map(unittest.TestCase):
         db.init_raw(core.CON)
         c = core.CON
         for ad, day, spend, purchases in (("100001", "2026-11-01", 50.0, 1), ("100001", "2026-11-02", 70.0, 2), ("100002", "2026-11-02", 10.0, 0), ("100003", "2026-11-02", 0.0, 0)):
-            c.execute("INSERT INTO raw_meta_insights (account_id, date, campaign_id, campaign_name, adset_id, adset_name, ad_id, ad_name, spend, impressions, link_clicks, purchases, purchase_value, add_to_cart) "
-                      "VALUES ('act_1', ?, 'c', 'Camp', 's', 'Set', ?, ?, ?, 100, 5, ?, ?, 3)", [day, ad, f"Ad {ad}", spend, purchases, purchases * 200.0])
-        c.execute("CREATE TABLE sessions (session_id VARCHAR, date_ist DATE, is_excluded BOOLEAN, f_cart BOOLEAN)")
-        c.execute("INSERT INTO sessions VALUES ('v1', DATE '2026-11-02', false, true), ('v2', DATE '2026-11-02', true, true), ('v3', DATE '2026-11-02', false, false)")
+            acts = json.dumps([{"action_type": "video_view", "value": "40"}, {"action_type": "complete_registration", "value": "9"}, {"action_type": "omni_complete_registration", "value": "2"}]) if ad == "100001" else None
+            c.execute("INSERT INTO raw_meta_insights (account_id, date, campaign_id, campaign_name, adset_id, adset_name, ad_id, ad_name, spend, impressions, link_clicks, purchases, purchase_value, add_to_cart, landing_page_views, actions) "
+                      "VALUES ('act_1', ?, 'c', 'Camp', 's', 'Set', ?, ?, ?, 100, 5, ?, ?, 3, 4, ?)", [day, ad, f"Ad {ad}", spend, purchases, purchases * 200.0, acts])
+        c.execute("CREATE TABLE sessions (session_id VARCHAR, date_ist DATE, is_excluded BOOLEAN, f_cart BOOLEAN, f_product BOOLEAN, f_checkout BOOLEAN, f_quiz_start BOOLEAN, f_quiz_done BOOLEAN, is_bounce BOOLEAN)")
+        c.execute("INSERT INTO sessions VALUES ('v1', DATE '2026-11-02', false, true, true, true, false, true, false), ('v2', DATE '2026-11-02', true, true, false, false, false, false, false), "
+                  "('v3', DATE '2026-11-02', false, false, false, false, false, false, false), ('v4', DATE '2026-11-02', false, false, false, false, false, false, true), "
+                  "('v5', DATE '2026-11-02', false, false, false, false, false, false, false)")
+        c.execute("CREATE TABLE session_events (session_id VARCHAR, event_name VARCHAR)")
+        c.execute("INSERT INTO session_events VALUES ('v5', 'clicked_quiz_option')")
         c.execute("CREATE TABLE session_attrib (session_id VARCHAR, ad_id VARCHAR, ad_match VARCHAR)")
-        c.execute("INSERT INTO session_attrib VALUES ('v1', '100001', 'id'), ('v2', '100001', 'id'), ('v3', '100001', 'unmatched')")
+        c.execute("INSERT INTO session_attrib VALUES ('v1', '100001', 'id'), ('v2', '100001', 'id'), ('v3', '100001', 'unmatched'), ('v4', '100001', 'name'), ('v5', '100001', 'id')")
         c.execute("CREATE TABLE orders_clean (credit_session_id VARCHAR, date_ist DATE, is_valid BOOLEAN, is_excluded BOOLEAN, revenue DOUBLE)")
         c.execute("INSERT INTO orders_clean VALUES ('v1', DATE '2026-11-03', true, false, 500), ('v1', DATE '2026-11-03', false, false, 999)")
 
@@ -93,8 +99,11 @@ class Map(unittest.TestCase):
         self.assertEqual([a["ad_id"] for a in got["ads"]], ["100001", "100002"])  # an ad without spend is not on the map
         a = got["ads"][0]
         self.assertEqual((a["spend"], a["purchases"], a["value"], a["atc"]), (120.0, 3, 600.0, 6))
-        self.assertEqual((a["visits"], a["carts"], a["orders"], a["revenue"]), (1, 1, 1, 500.0))  # hidden and unmatched visits, invalid orders: left out
-        self.assertEqual(M.meta_map("2026-11-01", "2026-11-30", True)["ads"][0]["visits"], 2)
+        self.assertEqual((a["visits"], a["carts"], a["orders"], a["revenue"]), (3, 1, 1, 500.0))  # hidden and unmatched visits, invalid orders: left out
+        self.assertEqual((a["engaged"], a["bounced"], a["quiz_started"], a["quiz_done"], a["product"], a["checkout_visits"]), (2, 1, 2, 1, 1, 1))  # answering counts as starting
+        self.assertEqual((a["lpv"], a["video_views"], a["registrations"], a["messages"]), (8, 80, 4, 0))  # from actions; the "omni" total wins
+        self.assertEqual((got["ads"][1]["video_views"], got["ads"][1]["quiz_done"]), (0, 0))
+        self.assertEqual(M.meta_map("2026-11-01", "2026-11-30", True)["ads"][0]["visits"], 4)
         self.assertFalse(got["types_synced"])
 
     def test_day_by_day(self):

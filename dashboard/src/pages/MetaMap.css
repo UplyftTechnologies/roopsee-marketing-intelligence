@@ -1,4 +1,60 @@
 /* Meta Ads -> Performance map (pages/MetaMap.jsx and pages/map/). Colours come from the theme tokens. */
+.mm-controls { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.mm-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.mm-row-name { flex: none; width: 40px; color: var(--text-muted); font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.mm-which { padding-top: 12px; border-top: 1px solid var(--grid); }
+
+.mm-measure { display: flex; flex: 1 1 0; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.mm-tabs { display: flex; flex-wrap: wrap; gap: 2px; padding: 3px; border-radius: 10px; background: var(--surface-2); }
+.mm-tabs button { height: 30px; padding: 0 12px; border: 0; border-radius: 8px; background: none; color: var(--text-secondary); font: inherit; font-size: 13px; cursor: pointer; }
+.mm-tabs button:hover { color: var(--text-primary); background: var(--hover); }
+.mm-tabs button.on { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.mm-pick { display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-1); color: var(--text-primary); font: inherit; font-size: 13px; font-weight: 500; white-space: nowrap; cursor: pointer; }
+.mm-pick:hover, .mm-pick[aria-expanded='true'] { border-color: var(--accent); }
+.mm-pick.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.mm-pick b { overflow: hidden; font-weight: inherit; text-overflow: ellipsis; }
+.mm-pair { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.mm-axis { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.mm-axis > span { color: var(--text-muted); font-size: 12px; font-weight: 600; white-space: nowrap; }
+
+/* the measure list opens across the whole panel, so it never runs off the screen */
+.mm-picker .pop { position: static; }
+.mm-picker .pop-panel { top: auto; left: 16px; right: 16px; max-width: 780px; max-height: min(660px, 70vh); margin-top: 8px; padding: 12px; }
+.mm-find { width: 100%; margin-bottom: 10px; }
+.mm-groups { columns: 3 210px; column-gap: 16px; }
+.mm-opts { break-inside: avoid; margin-bottom: 12px; }
+.mm-opts h5 { margin: 0 0 3px; padding: 0 8px; color: var(--text-muted); font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.mm-opt { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 5px 8px; border: 0; border-radius: 7px; background: none; color: var(--text-primary); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.mm-opt:hover { background: var(--hover); }
+.mm-opt.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+.mm-src { flex: none; padding: 0 6px; border-radius: 5px; background: var(--surface-2); color: var(--text-secondary); font-size: 10.5px; font-style: normal; font-weight: 600; line-height: 17px; }
+.mm-src.own { background: var(--good-bg); color: var(--good); }
+.mm-explain { margin: 0; padding-left: 54px; color: var(--text-muted); font-size: 12px; line-height: 1.6; }
+.mm-explain .mm-src { display: inline-block; margin-right: 4px; }
+
+.mm-filters { display: flex; flex: 1 1 0; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.mm-filters .fs-btn, .mm-num, .mm-switch { height: 32px; }
+.mm-filters .fs-btn { font-size: 12.5px; }
+.mm-num { display: inline-flex; align-items: center; gap: 6px; padding: 0 5px 0 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-1); color: var(--text-secondary); font-size: 12.5px; white-space: nowrap; cursor: text; }
+.mm-num:focus-within, .mm-num.on { border-color: var(--accent); }
+.mm-num input { width: 58px; height: 22px; padding: 0 7px; border: 0; border-radius: 11px; background: var(--surface-2); color: var(--text-primary); font: inherit; font-weight: 600; text-align: right; appearance: textfield; -moz-appearance: textfield; }
+.mm-num input::-webkit-outer-spin-button, .mm-num input::-webkit-inner-spin-button { margin: 0; -webkit-appearance: none; }
+.mm-num span:last-child:not(:first-child) { padding-right: 7px; }
+.mm-switch { display: inline-flex; align-items: center; gap: 8px; padding: 0 4px; border: 0; background: none; color: var(--text-secondary); font: inherit; font-size: 12.5px; cursor: pointer; }
+.mm-switch i { position: relative; width: 30px; height: 17px; border-radius: 9px; background: var(--border); transition: background .15s; }
+.mm-switch i::after { content: ''; position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, .3); transition: transform .15s; }
+.mm-switch[aria-checked='true'] i { background: var(--accent); }
+.mm-switch[aria-checked='true'] i::after { transform: translateX(13px); }
+.mm-reset { padding: 0 4px; border: 0; background: none; color: var(--accent); font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer; }
+.mm-reset:hover { text-decoration: underline; }
+.mm-count { margin-left: auto; color: var(--text-muted); font-size: 12.5px; white-space: nowrap; }
+.mm-count b { color: var(--text-primary); font-variant-numeric: tabular-nums; }
+
+.mm-spend { color: var(--text-muted); font-size: 12px; }
+.mm-spend b { display: block; color: var(--text-primary); font-size: 20px; }
+.mm-group h4 { margin: 12px 0 6px; color: var(--text-muted); font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; }
+.mm-facts div.on { margin: -3px -6px; padding: 3px 6px; border-radius: 6px; background: var(--accent-soft); }
 .mm-toggle { display: inline-flex; align-items: center; gap: 5px; color: var(--text-secondary); font-size: 12px; cursor: pointer; }
 .mm-top { display: grid; padding: 6px 14px; border-radius: 8px; background: var(--good-bg); }
 .mm-top span { color: var(--text-secondary); font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
@@ -33,7 +89,7 @@ button.mm-key.off { opacity: .45; text-decoration: line-through; }
 .mm-panel { display: grid; grid-template-columns: minmax(180px, 260px) minmax(0, 1fr); gap: 18px; }
 .mm-shot { display: grid; align-content: start; gap: 8px; }
 .mm-shot img { width: 100%; max-height: 320px; object-fit: contain; border-radius: 8px; background: var(--surface-2); }
-.mm-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 14px; margin: 0 0 12px; }
+.mm-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px 14px; margin: 0; }
 .mm-facts dt { color: var(--text-muted); font-size: 11.5px; }
 .mm-facts dd { margin: 0; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
 
@@ -45,5 +101,17 @@ button.mm-key.off { opacity: .45; text-decoration: line-through; }
 @media (max-width: 800px) {
   .mm-panel { grid-template-columns: minmax(0, 1fr); }
   .mm-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mm-row-name { width: 100%; }
+  .mm-measure, .mm-filters { flex: 1 1 100%; }
+  .mm-tabs { flex-wrap: nowrap; max-width: 100%; overflow-x: auto; }
+  .mm-tabs button { flex: none; }
+  .mm-pair { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 8px; width: 100%; }
+  .mm-axis { display: grid; gap: 3px; }
+  .mm-axis .pop, .mm-axis .mm-pick { width: 100%; min-width: 0; }
+  .mm-axis .mm-pick { justify-content: space-between; gap: 5px; padding: 0 9px; }
+  .mm-axis .mm-pick .mm-src { display: none; }
+  .mm-picker .pop-panel { position: fixed; top: auto; right: 8px; bottom: 8px; left: 8px; width: auto; max-width: none; max-height: 75vh; }
+  .mm-explain { padding-left: 0; }
+  .mm-count { margin-left: 0; }
   .mm-name { width: 170px; }
 }

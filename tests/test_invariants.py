@@ -133,6 +133,9 @@ class DataRules(unittest.TestCase):
     def test_active_time_never_exceeds_the_span_of_the_session(self):
         self.assertEqual(one("SELECT count(*) n FROM sessions WHERE duration_s > span_s + 1")["n"], 0)
 
+    def test_every_visit_is_either_a_bounce_or_not(self):
+        self.assertEqual(one("SELECT count(*) n FROM sessions WHERE is_bounce IS NULL")["n"], 0, "rebuild the analytics tables (Refresh dashboard)")
+
     def test_payment_state_is_one_of_the_known_values(self):
         states = {r["s"] for r in q("SELECT DISTINCT payment_state s FROM orders_clean")}
         self.assertLessEqual(states, {"confirmed", "cod_pending", "unconfirmed", "conflicting", "not_placed"})
