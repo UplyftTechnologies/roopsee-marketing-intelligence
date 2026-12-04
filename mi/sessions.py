@@ -3,6 +3,7 @@ import json
 import re
 from fastapi import HTTPException
 
+from . import pain_filter
 from .core import _csv, app, one, q, sess_where
 
 
@@ -38,10 +39,14 @@ SESS_FROM = (" FROM sessions s LEFT JOIN o ON o.session_id = s.session_id LEFT J
 
 
 def _sessions_where(d_from, d_to, include_excluded, search=None, channel=None, only_excluded=False, min_stage=0, has=None, lacks=None, match="any", pincode=None, event=None,
-                    ad=None, adset=None, campaign_id=None, landing_product=None, ad_match=None, region=None, city=None, delivery_state=None, delivery_city=None):
+                    ad=None, adset=None, campaign_id=None, landing_product=None, ad_match=None, region=None, city=None, delivery_state=None, delivery_city=None, pain=None):
     w, a = sess_where(d_from, d_to, include_excluded or only_excluded)  # "only hidden" must not be combined with "hide hidden"
     if only_excluded:
         w += " AND s.is_excluded"
+    if pain:  # the visits behind a number clicked on the Pain points tab
+        cond, more = pain_filter.condition(pain)
+        w += f" AND {cond}"
+        a += more
     if min_stage:
         w += " AND s.stage >= ?"
         a.append(min_stage)
@@ -98,10 +103,12 @@ def sessions(date_from: str | None = None, date_to: str | None = None, include_e
              min_stage: int = 0, channel: str | None = None, only_excluded: bool = False, has: str | None = None, lacks: str | None = None,
              match: str = "any", pincode: str | None = None, event: str | None = None, ad: str | None = None, adset: str | None = None, campaign_id: str | None = None,
              landing_product: str | None = None, ad_match: str | None = None, region: str | None = None, city: str | None = None,
-             delivery_state: str | None = None, delivery_city: str | None = None, sort: str = "started_at", direction: str = "desc", limit: int = 50, offset: int = 0):
+             delivery_state: str | None = None, delivery_city: str | None = None, sort: str = "started_at", direction: str = "desc", limit: int = 50, offset: int = 0,
+             pain: str | None = None):
     """ad / adset / campaign_id / landing_product = only visits that came from that Meta ad, ad set, campaign (exact id or name) or started on that product page.
     has / lacks = comma lists of: product, cart, checkout, pay, order, login (known user), login_now (logged in during the session), quiz, search, roop (opened the Roop assistant), roop_asked (asked it a question), address (saved a proper address), location (only picked a pincode / location). pincode = comma list of 6-digit pincodes given in the session. match=any|all applies to `has`."""
-    w, a = _sessions_where(date_from, date_to, include_excluded, search, channel, only_excluded, min_stage, has, lacks, match, pincode, event, ad, adset, campaign_id, landing_product, ad_match, region, city, delivery_state, delivery_city)
+    spec = pain_filter.parse(pain)
+    w, a = _sessions_where(date_from, date_to, include_excluded, search, channel, only_excluded, min_stage, has, lacks, match, pincode, event, ad, adset, campaign_id, landing_product, ad_match, region, city, delivery_state, delivery_city, spec)
     order = SESSION_SORTS.get(sort, SESSION_SORTS["started_at"])
     d = "ASC" if direction.lower() == "asc" else "DESC"
     total = one(f"{ORD_CTE} SELECT count(*) n {SESS_FROM} WHERE {w}", a)["n"]
@@ -109,7 +116,12 @@ def sessions(date_from: str | None = None, date_to: str | None = None, include_e
         s.city, s.region, s.country, s.device, s.platform, s.is_app, s.user_id, u.name, {EMAIL} AS email, s.phone10, s.pincode, s.ip, s.visitor_key, s.key_events, CASE WHEN {FLAG_ORDER} THEN 5 ELSE s.stage END AS stage,
         s.is_excluded, s.excl_reason, sa.ad_id, ae.name AS ad_name, sa.adset_id, sa.ad_match, sa.ad_raw, coalesce(jy.chat_opened, false) AS roop_opened, coalesce(jy.chat_asked, false) AS roop_asked, coalesce(o.n_orders, 0) AS order_count, o.order_value, o.other_value AS order_other_value, o.statuses AS order_statuses
         {SESS_FROM} WHERE {w} ORDER BY {order} {d} NULLS LAST, s.started_at DESC, s.session_id LIMIT ? OFFSET ?""", [*a, max(1, min(int(limit), 5000)), max(0, offset)])
-    return {"total": total, "rows": rows}
+    if not spec:
+        return {"total": total, "rows": rows}
+    why = pain_filter.what_went_wrong(spec, [r["session_id"] for r in rows])
+    for r in rows:
+        r["pain_why"] = why.get(r["session_id"])
+    return {"total": total, "rows": rows, "pain_title": pain_filter.title(spec)}
 
 
 @app.get("/api/sessions/ads")

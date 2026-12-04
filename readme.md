@@ -118,6 +118,11 @@ filters for placement, app, audience, image or video, campaign, ad set and ad. I
 orders and cart visits, filters by campaign, ad set, ad type and active ads, and a daily chart for the ad you click. It needs the Meta sync (`META_ACCESS_TOKEN`);
 ad types come from the creative (`mi/meta_map.py`).
 
+## From a pain point to the visits
+
+Every number on **Pain points** (problems, tiles, spikes, payment failures, pincodes, out-of-stock products, slow pages, daily bars) opens **Sessions** with exactly those
+visits, a "What went wrong" column and a way back. The rules are in `mi/pain_filter.py`; `tests/test_invariants.py` checks the clicked number against the list.
+
 ## Price intelligence (competitor prices)
 
 The **Price intelligence** tab compares every product in the product sheet (`master_products`) with its live **regular** price on

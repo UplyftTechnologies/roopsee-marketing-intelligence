@@ -199,14 +199,17 @@ def _payment(w, a):
         m["tried"] += r["tried"]
         m["stuck"] += r["stuck"]
     cnt = {k: {} for k in ("reasons", "sources", "steps", "codes")}
+    who: dict = {}  # (list, name) -> the visits behind it (the counts are attempts)
     failed = 0
-    for r in q(f"""SELECT pe.reason, pe.source, pe.step, pe.code FROM pain_events pe JOIN sessions s ON s.session_id = pe.session_id WHERE pe.problem_key = 'payment_failed' AND {w}""", a):
+    for r in q(f"""SELECT pe.session_id, pe.reason, pe.source, pe.step, pe.code FROM pain_events pe JOIN sessions s ON s.session_id = pe.session_id WHERE pe.problem_key = 'payment_failed' AND {w}""", a):
         failed += 1
         for k, f in (("reasons", "reason"), ("sources", "source"), ("steps", "step"), ("codes", "code")):
             if r[f]:
                 c = _clean(r[f])
                 cnt[k][c] = cnt[k].get(c, 0) + 1
-    return {"methods": sorted(methods.values(), key=lambda m: -m["tried"]), "failed_attempts": failed, **{k: _top(v, 8) for k, v in cnt.items()}}
+                who.setdefault((k, c), set()).add(r["session_id"])
+    tops = {k: [{**i, "visits": len(who[(k, i["name"])])} for i in _top(v, 8)] for k, v in cnt.items()}
+    return {"methods": sorted(methods.values(), key=lambda m: -m["tried"]), "failed_attempts": failed, **tops}
 
 
 def _not_served(w, a):

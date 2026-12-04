@@ -158,6 +158,13 @@ tr.click:hover td { background: var(--hover); }
 .mini-list { display: grid; gap: 8px; }
 .mini-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; font-size: 13px; }
 .mini-row .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mini-row.pick { cursor: pointer; border-radius: 4px; }
+.mini-row.pick:hover { background: var(--hover); }
+.mini-row.pick:hover .name { color: var(--accent); text-decoration: underline; }
+.pain-events { margin-left: 8px; padding: 0 7px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-1); color: var(--text-muted); font: inherit; font-size: 11px; line-height: 16px; cursor: pointer; }
+.pain-events:hover { border-color: var(--accent); color: var(--accent); }
+.pain-banner span { flex: 1 1 220px; }
+.pain-why { width: clamp(180px, 22vw, 320px); font-size: 12.5px; line-height: 1.35; overflow-wrap: anywhere; }
 .mini-row .val { font-variant-numeric: tabular-nums; color: var(--text-secondary); }
 .mini-bar { grid-column: 1 / -1; height: 4px; background: var(--surface-2); border-radius: 2px; }
 .mini-bar i { display: block; height: 4px; background: var(--series-1); border-radius: 2px; opacity: .8; }

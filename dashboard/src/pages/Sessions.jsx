@@ -40,7 +40,7 @@ export default function Sessions() {
   const pre = f.prefill || {}
   // filters are remembered while you open a session / person and come back; a drill-down from another tab starts fresh
   const sh = pre.share || null  // opened from a shared link
-  const fresh = Boolean(pre.search || pre.channel || pre.ad || pre.adset || pre.campaign_id || pre.landing_product || pre.ad_match || pre.region || pre.city || pre.delivery_state || pre.delivery_city || pre.pincode || pre.has || sh)
+  const fresh = Boolean(pre.search || pre.channel || pre.ad || pre.adset || pre.campaign_id || pre.landing_product || pre.ad_match || pre.region || pre.city || pre.delivery_state || pre.delivery_city || pre.pincode || pre.has || pre.pain || sh)
   const [search, setSearch] = usePersisted('sessions.search', sh?.search ?? (pre.search || ''), fresh)
   const [channel, setChannel] = usePersisted('sessions.channel', sh?.channel ?? (pre.channel || 'All'), fresh)
   const [has, setHas] = usePersisted('sessions.has', sh?.has ?? pre.has ?? [], fresh)
@@ -58,6 +58,8 @@ export default function Sessions() {
   const [dState, setDState] = usePersisted('sessions.dstate', sh?.dState ?? pre.delivery_state ?? '', fresh)
   const [dCity, setDCity] = usePersisted('sessions.dcity', sh?.dCity ?? pre.delivery_city ?? '', fresh)
   const [adMatch, setAdMatch] = usePersisted('sessions.ad_match', sh?.adMatch ?? pre.ad_match ?? '', fresh)
+  const [pain, setPain] = usePersisted('sessions.pain', sh?.pain ?? pre.pain ?? null, fresh)  // a number clicked on Pain points
+  const painKey = pain ? JSON.stringify(pain) : undefined
   const adList = useApi('/sessions/ads')
   const evNames = useApi('/events/names', {}, { scoped: false })
   const [sort, setSort] = usePersisted('sessions.sort', sh?.sort ?? { key: 'started_at', dir: 'desc' }, fresh)
@@ -68,19 +70,21 @@ export default function Sessions() {
   const counts = useApi('/sessions/counts')
   const filters = {
     search, channel: channel === 'All' ? undefined : channel, has: has.join(',') || undefined, lacks: lacks.join(',') || undefined, match,
-    only_excluded: only === 'excluded' || undefined, pincode: pins || undefined, event: event.trim() || undefined, ad: ad || undefined, adset: adset || undefined, campaign_id: campaignId || undefined, landing_product: landing || undefined, ad_match: adMatch || undefined, region: region || undefined, city: city || undefined, delivery_state: dState || undefined, delivery_city: dCity || undefined, sort: sort.key, direction: sort.dir, limit,
+    only_excluded: only === 'excluded' || undefined, pincode: pins || undefined, event: event.trim() || undefined, ad: ad || undefined, adset: adset || undefined, campaign_id: campaignId || undefined, landing_product: landing || undefined, ad_match: adMatch || undefined, region: region || undefined, city: city || undefined, delivery_state: dState || undefined, delivery_city: dCity || undefined, pain: painKey, sort: sort.key, direction: sort.dir, limit,
   }
   const [offset, setOffset] = usePageOffset('sessions', [filters, f.from, f.to, f.includeExcluded, f.deviceType])
   const s = useApi('/sessions', { ...filters, offset })
-  useEffect(() => { setSel(new Set()) }, [search, channel, has, lacks, match, only, pins, event, ad, adset, campaignId, landing, adMatch, region, city, dState, dCity, sort, limit, f.from, f.to, f.includeExcluded, f.deviceType])
+  useEffect(() => { setSel(new Set()) }, [painKey, search, channel, has, lacks, match, only, pins, event, ad, adset, campaignId, landing, adMatch, region, city, dState, dCity, sort, limit, f.from, f.to, f.includeExcluded, f.deviceType])
   const activePreset = PRESETS.find(([, , h, l, m]) => same(h, has) && same(l, lacks) && (h.length < 2 || m === match))?.[0]
   const stateOf = (k) => (has.includes(k) ? 'did' : lacks.includes(k) ? 'not' : 'any')
   const setFlag = (k, st) => {
     setHas((h) => (st === 'did' ? [...h.filter((x) => x !== k), k] : h.filter((x) => x !== k)))
     setLacks((l) => (st === 'not' ? [...l.filter((x) => x !== k), k] : l.filter((x) => x !== k)))
   }
-  const clearAll = () => { setHas([]); setLacks([]); setMatch('all'); setPincode(''); setEvent(''); setAd(''); setAdset(''); setCampaignId(''); setLanding(''); setAdMatch(''); setRegion(''); setCity(''); setDState(''); setDCity(''); setChannel('All'); setSearch(''); setOnly('counted') }
+  const clearAll = () => { setPain(null); setHas([]); setLacks([]); setMatch('all'); setPincode(''); setEvent(''); setAd(''); setAdset(''); setCampaignId(''); setLanding(''); setAdMatch(''); setRegion(''); setCity(''); setDState(''); setDCity(''); setChannel('All'); setSearch(''); setOnly('counted') }
+  const painTitle = s.data?.pain_title || 'a pain point'
   const activeChips = [
+    ...(pain ? [{ id: 'pain', text: `Pain point: ${painTitle}`, off: () => setPain(null) }] : []),
     ...has.map((k) => ({ id: `d-${k}`, text: `Did: ${LABEL[k]}`, off: () => setFlag(k, 'any') })),
     ...lacks.map((k) => ({ id: `n-${k}`, text: `Did not: ${LABEL[k]}`, off: () => setFlag(k, 'any') })),
     ...(event.trim() ? [{ id: 'ev', text: `Had event: ${event.trim()}`, off: () => setEvent('') }] : []),
@@ -103,6 +107,13 @@ export default function Sessions() {
 
   return (
     <>
+      {pain && (
+        <div className="banner pain-banner" role="status">
+          <button type="button" className="btn small" onClick={() => f.go('painpoints', {}, f.prefill?.painBack || 0)}>← Back to Pain points</button>
+          <span>Showing the visits behind <b>{painTitle}</b>{s.data ? ` (${num(s.data.total)})` : ''}, in the dates at the top.</span>
+          <button type="button" className="btn small" onClick={() => setPain(null)}>Show all sessions</button>
+        </div>
+      )}
       <div className="chip-row">
         <Search value={search} onChange={setSearch} placeholder="Search session id, IP, phone, name, email, city, campaign, pincode, or an event name (add_to_cart)…" />
         <Chips value={only} onChange={setOnly} options={[{ value: 'counted', label: 'Normal view' }, { value: 'excluded', label: 'Only hidden (excluded)' }]} />
@@ -110,7 +121,7 @@ export default function Sessions() {
           Session filters{nFilters ? ` · ${nFilters}` : ''} {panel ? '▴' : '▾'}
         </button>
         {(nFilters > 0 || search) && <button type="button" className="btn" onClick={clearAll}>Clear all</button>}
-        <ShareLink tab="sessions" state={{ search, channel, has, lacks, match, only, pincode, event, ad, adset, campaignId, landing, adMatch, region, city, dState, dCity, sort }} />
+        <ShareLink tab="sessions" state={{ search, channel, has, lacks, match, only, pincode, event, ad, adset, campaignId, landing, adMatch, region, city, dState, dCity, pain, sort }} />
       </div>
       <div className="chip-row" role="group" aria-label="Quick views">
         <span className="muted" style={{ fontSize: 12 }}>Quick views</span>
@@ -178,12 +189,12 @@ export default function Sessions() {
           const chosen = rows.filter((r) => sel.has(r.session_id))
           return (
             <Card title={`${num(total)} sessions`} sub="click a row for the full session · click a column title to sort · tick rows to exclude them in bulk"
-              right={<ExportBtn name="sessions" rows={rows} fields={[['Started', 'started_at'], ['Name', 'name'], ['Email', 'email'], ['Phone', 'phone10'], ['Journey', 'key_events'], ['Order value', 'order_value'], ['Channel', 'channel'], ['Campaign', 'campaign'], ['City', 'city'], ['Pincode', 'pincode'], ['Device', 'device'], ['Events', 'events'], ['Seconds', 'duration_s'], ['IP', 'ip'], ['Session id', 'session_id']]} />}>
+              right={<ExportBtn name="sessions" rows={rows} fields={[...(pain ? [['What went wrong', 'pain_why']] : []), ['Started', 'started_at'], ['Name', 'name'], ['Email', 'email'], ['Phone', 'phone10'], ['Journey', 'key_events'], ['Order value', 'order_value'], ['Channel', 'channel'], ['Campaign', 'campaign'], ['City', 'city'], ['Pincode', 'pincode'], ['Device', 'device'], ['Events', 'events'], ['Seconds', 'duration_s'], ['IP', 'ip'], ['Session id', 'session_id']]} />}>
               <BulkExclude rows={chosen} noun="sessions" onClear={() => setSel(new Set())} fields={[
                 { label: 'browser', kind: 'visitor_id', get: (r) => r.visitor_key }, { label: 'user account', kind: 'user_id', get: (r) => r.user_id },
                 { label: 'phone number', kind: 'phone', get: (r) => r.phone10 }, { label: 'IP address', kind: 'ip', get: (r) => r.ip }, { label: 'session', kind: 'session_id', get: (r) => r.session_id },
               ]} />
-              <Table scroll selectable selected={sel} onToggle={toggle} onToggleAll={toggleAll} rowId={(r) => r.session_id}
+              <Table key={pain ? 'pain' : 'all'} id={pain ? 'sessions-pain' : undefined} scroll selectable selected={sel} onToggle={toggle} onToggleAll={toggleAll} rowId={(r) => r.session_id}
                 sort={sort} onSort={(k) => setSort(nextSort(sort, k, TEXT_SORTS))}
                 onRow={(r) => f.go('session', { key: r.session_id })} rowClass={(r) => (r.is_excluded ? 'excluded' : '')} cols={[
                   { label: 'Started', cls: 'nw', sortBy: 'started_at', render: (r) => <>{dt(r.started_at)}{r.is_excluded && <div><Badge tone="bad">excluded</Badge></div>}</> },
@@ -193,6 +204,7 @@ export default function Sessions() {
                       {r.email && <div className="muted trunc" style={{ fontSize: 11.5 }} title={r.email}>{r.email}</div>}
                     </div>
                   ) },
+                  ...(pain ? [{ label: 'What went wrong', render: (r) => <div className="pain-why" title={r.pain_why || ''}>{r.pain_why || <span className="muted">–</span>}</div> }] : []),
                   { label: 'Journey', render: (r) => <div style={{ minWidth: 220, maxWidth: 300 }}>{r.key_events ? <Journey keyEvents={r.key_events} /> : <span className="muted">{r.events} event{r.events === 1 ? '' : 's'}, no key action</span>}</div> },
                   { label: 'Stage', cls: 'nw', sortBy: 'stage', render: (r) => <span title={STAGE[r.stage]}><Badge tone={STAGE_TONE[r.stage]}>{STAGE_SHORT[r.stage]}</Badge></span> },
                   { label: 'Order value', num: true, sortBy: 'order_value', render: (r) => <OrderValue r={r} /> },

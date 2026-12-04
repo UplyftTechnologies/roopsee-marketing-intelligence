@@ -4,6 +4,7 @@ Run (from the project folder):   .venv\\Scripts\\python -m unittest discover -s 
 It reads data/mi.duckdb (or the file in MI_DB_PATH). If the dashboard is running and has the file locked,
 a temporary copy is made automatically, so the tests never touch your live data.
 """
+import json
 import os
 import shutil
 import sys
@@ -813,6 +814,57 @@ class GeoMap(unittest.TestCase):
         for kw in (dict(level="country"), dict(basis="nope")):
             with self.assertRaises(HTTPException):
                 api.geo_areas(**kw, **self.R)
+
+
+class PainSessions(unittest.TestCase):
+    """Clicking a number on Pain points lists exactly that many sessions."""
+    RANGES = [dict(date_from="2026-10-22", date_to="2026-11-20"), dict(date_from=None, date_to=None)]
+
+    def clicks(self, d):
+        """(what is clicked, the number shown) for everything clickable in the answer of /api/pain."""
+        t = d["totals"]
+        yield {"kind": "hit"}, t["with_problem"]
+        yield {"kind": "left"}, t["left_with_problem"]
+        for s in d["stages"]:
+            yield {"kind": "stage", "stage": s["key"]}, s["stuck_no_order"] if s["key"] == "speed" else s["stuck"]
+            for r in s["reasons"]:
+                yield {"kind": "reason", "stage": s["key"], "key": r["key"]}, r["visits"]
+        for r in d["last_before_leaving"]:
+            yield {"kind": "last", "key": r["key"]}, r["visits"]
+        for x in d["spikes"]:
+            yield {"kind": "spike", "key": x["key"], "hour": x["from"].isoformat()}, x["visits"]
+        for field, rows in (("reason", d["payment"]["reasons"]), ("step", d["payment"]["steps"])):
+            for r in rows:
+                yield {"kind": "failure", "field": field, "value": r["name"]}, r["visits"]
+        for m in d["payment"]["methods"]:
+            yield {"kind": "method", "value": m["name"]}, m["stuck"]
+        for kind, rows, name in (("pincode", d["not_served"]["pincodes"], "pincode"), ("stock", d["out_of_stock"], "name"), ("slow", d["slow_pages"], "page")):
+            for r in rows:
+                yield {"kind": kind, "value": r[name]}, r["visits"]
+        busy = sorted(d["daily"], key=lambda r: -r["with_problem"])[:3]
+        for r in busy:
+            for measure in ("with_problem", "left_with_problem", "login", "address", "order", "payment", "speed"):
+                yield {"kind": "day", "measure": measure, "day": r["day"]}, r[measure]
+
+    def test_every_number_equals_the_sessions_listed(self):
+        for R in self.RANGES:
+            for channel in (None, "Paid Meta"):
+                d = api.pain(**R, include_excluded=False, channel=channel, compare=False)
+                if not d.get("ready"):
+                    raise unittest.SkipTest("pain tables not built")
+                for spec, shown in self.clicks(d):
+                    with self.subTest(R=R, channel=channel, **spec):
+                        got = api.sessions(**R, channel=channel, pain=json.dumps(spec, default=str), limit=25)
+                        self.assertEqual(got["total"], shown)
+                        self.assertTrue(got["pain_title"])
+                        self.assertTrue(all(r["pain_why"] for r in got["rows"]) or spec["kind"] in ("hit", "left", "day"))
+
+    def test_odd_filters_are_refused_and_values_are_never_run(self):
+        from fastapi import HTTPException
+        for bad in ('{"kind":"nope"}', '[1]', 'x', '{"kind":"stage","stage":"x"}', '{"kind":"method","value":"x OR 1=1"}', '{"kind":"day","measure":"ordered","day":"2026-11-01"}'):
+            with self.subTest(bad=bad), self.assertRaises(HTTPException):
+                api.sessions(pain=bad)
+        self.assertEqual(api.sessions(pain='{"kind":"stock","value":"x\' OR 1=1 --"}')["total"], 0)
 
 
 class PriceTab(unittest.TestCase):
