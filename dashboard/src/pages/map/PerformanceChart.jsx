@@ -48,11 +48,11 @@ function facts(ad, metric, axisX) {
 }
 
 /** Each ad's picture at its place on the two measures. Hover to bring one forward, click to open it. */
-export default function PerformanceChart({ ads, metric, axisX, best, selected, onSelect, types }) {
+export default function PerformanceChart({ ads, metric, axisX, scale, best, selected, onSelect, types }) {
   const [ref, width] = useWidth()
   const [hover, setHover] = useState(null)
   const height = width && width < 520 ? 440 : 520
-  const map = useMemo(() => (width && ads.length ? place(ads, metric, axisX, width, height) : null), [ads, metric, axisX, width, height])
+  const map = useMemo(() => (width && ads.length ? place(ads, metric, axisX, width, height, scale) : null), [ads, metric, axisX, width, height, scale])
   useEffect(() => setHover(null), [map])
   const shown = map?.points.find((p) => p.ad.ad_id === hover)
   const leader = map?.points.find((p) => p.ad.ad_id === best)

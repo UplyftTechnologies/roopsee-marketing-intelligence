@@ -65,6 +65,7 @@ function AdPanel({ ad, metric, types, onClose }) {
 export default function MetaMap() {
   const [chosen, setMetric] = usePersisted('metamap.metric', 'purchases')
   const [across, setAcross] = usePersisted('metamap.x', 'spend')
+  const [scale, setScale] = usePersisted('metamap.scale', 'log')
   const [minSpend, setMinSpend] = usePersisted('metamap.minspend', '')
   const [minimum, setMinimum] = usePersisted('metamap.minimum', {})  // per kind of sample; empty = the usual one
   const [campaigns, setCampaigns] = usePersisted('metamap.campaigns', [])
@@ -110,7 +111,7 @@ export default function MetaMap() {
         const reset = () => { setCampaigns([]); setAdsets([]); setOff([]); setActive(false); setMinSpend(''); setMinimum({}) }
         return (
           <>
-            <Controls metric={m} axisX={x} onMetric={setMetric} onAxis={setAcross}
+            <Controls metric={m} axisX={x} scale={scale} onMetric={setMetric} onAxis={setAcross} onScale={setScale}
               campaign={{ options: options('campaign_id', 'campaign', d.ads), value: campaigns, onChange: (v) => { setCampaigns(v); setAdsets([]) } }}
               adset={{ options: options('adset_id', 'adset', inCampaign), value: adsets, onChange: setAdsets }}
               minSpend={minSpend} onMinSpend={setMinSpend}
@@ -124,9 +125,9 @@ export default function MetaMap() {
               {tile}
               <Kpi label={`Return on spend (${back === 'value' ? 'Meta' : 'yours'})`} value={spend ? `${(total(ads, back) / spend).toFixed(2)}×` : '–'} note={`${money(total(ads, back))} ${back === 'value' ? 'purchase value' : 'revenue'}`} />
             </div>
-            <Card title="Performance map" sub={`${x.label.toLowerCase()} (across) against ${m.label.toLowerCase()} (up) · each picture is an ad: hover for its numbers, click to open it`}
+            <Card title="Performance map" sub={`${x.label.toLowerCase()} (across) against ${m.label.toLowerCase()} (up), ${scale === 'linear' ? 'linear' : 'log'} scale · each picture is an ad: hover for its numbers, click to open it`}
               right={ads.length > TOP ? <div className="mm-top"><span>{TOP} biggest ads</span><b>{pct(topShare, 1)} of spend</b></div> : null}>
-              {ads.length ? <PerformanceChart ads={ads} metric={m} axisX={x} best={best} selected={selected} onSelect={(id) => setSelected(selected === id ? '' : id)} types={d.types} />
+              {ads.length ? <PerformanceChart ads={ads} metric={m} axisX={x} scale={scale} best={best} selected={selected} onSelect={(id) => setSelected(selected === id ? '' : id)} types={d.types} />
                 : <div className="empty">No ad matches these dates and filters{m.base && tooSmall ? `: ${num(tooSmall)} are under the minimum of ${num(need)} ${baseName}` : ''}.</div>}
               <div className="mm-legend" role="group" aria-label="Ad types">
                 {Object.entries(d.types).map(([k, label]) => {

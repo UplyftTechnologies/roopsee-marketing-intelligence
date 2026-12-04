@@ -116,7 +116,7 @@ filters for placement, app, audience, image or video, campaign, ad set and ad. I
 
 **Meta Ads → Performance map** draws every ad that spent in the dates as its picture, by spend (across) and a measure you choose (up): web visits, quiz, funnel, clicks,
 engagement, rates and costs (`dashboard/src/pages/map/metrics.js`), filters by campaign, ad set, ad type and active ads, and a daily chart for the ad you click. It needs the Meta sync (`META_ACCESS_TOKEN`);
-ad types come from the creative (`mi/meta_map.py`).
+ad types come from the creative (`mi/meta_map.py`). Both axes have a Log / Linear switch (`dashboard/src/pages/map/layout.js`).
 
 ## From a pain point to the visits
 

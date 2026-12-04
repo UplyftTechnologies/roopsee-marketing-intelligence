@@ -42,7 +42,7 @@ const NumberPill = ({ before, after, label, value, placeholder, onChange, step }
 )
 
 /** The top of the performance map: first what to compare, then which ads. */
-export default function Controls({ metric, axisX, onMetric, onAxis, campaign, adset, minSpend, onMinSpend, sample, active, onActive, shown, all, tags, onClearTags, onReset }) {
+export default function Controls({ metric, axisX, scale, onMetric, onAxis, onScale, campaign, adset, minSpend, onMinSpend, sample, active, onActive, shown, all, tags, onClearTags, onReset }) {
   const quick = QUICK.some(([id]) => id === metric.id)
   return (
     <section className="card mm-controls" aria-label="Map controls">
@@ -70,6 +70,14 @@ export default function Controls({ metric, axisX, onMetric, onAxis, campaign, ad
               )}>
                 {(close) => X_AXES.map((a) => <button key={a.id} type="button" data-axis={a.id} className={`pop-item${a.id === axisX.id ? ' on' : ''}`} onClick={() => { onAxis(a.id); close() }}>{a.label}</button>)}
               </Popover>
+            </div>
+          </div>
+          <div className="mm-axis mm-scale">
+            <span aria-hidden="true">Scale</span>
+            <div className="mm-tabs" role="group" aria-label="Scale of both axes">
+              {[['log', 'Log', 'Powers of ten, so small and big ads are all readable. Rates and returns are always linear.'], ['linear', 'Linear', 'Even steps from zero on both axes. Small ads bunch together.']].map(([id, label, title]) => (
+                <button key={id} type="button" title={title} className={scale === id ? 'on' : ''} aria-pressed={scale === id} onClick={() => onScale(id)}>{label}</button>
+              ))}
             </div>
           </div>
         </div>

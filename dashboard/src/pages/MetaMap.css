@@ -16,6 +16,8 @@
 .mm-pair { display: flex; align-items: center; gap: 14px; min-width: 0; }
 .mm-axis { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .mm-axis > span { color: var(--text-muted); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.mm-scale .mm-tabs { flex-wrap: nowrap; }
+.mm-scale .mm-tabs button { padding: 0 11px; }
 
 /* the measure list opens across the whole panel, so it never runs off the screen */
 .mm-picker .pop { position: static; }
@@ -110,6 +112,7 @@ button.mm-key.off { opacity: .45; text-decoration: line-through; }
   .mm-axis .pop, .mm-axis .mm-pick { width: 100%; min-width: 0; }
   .mm-axis .mm-pick { justify-content: space-between; gap: 5px; padding: 0 9px; }
   .mm-axis .mm-pick .mm-src { display: none; }
+  .mm-axis.mm-scale { display: flex; }
   .mm-picker .pop-panel { position: fixed; top: auto; right: 8px; bottom: 8px; left: 8px; width: auto; max-width: none; max-height: 75vh; }
   .mm-explain { padding-left: 0; }
   .mm-count { margin-left: 0; }
