@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { day, inr, num, pct } from '../../api'
 import { Card, Chips, ExportBtn, Search, Table } from '../../ui'
-import { Gap, RefreshButton, SITES, STATE_TEXT, ShopPrice, Thumb, rowDoubtful, siteName, useNarrow } from './common'
+import { ToneLegend, rowPrices, toneClass, toneText, Gap, RefreshButton, SITES, STATE_TEXT, ShopPrice, Thumb, rowDoubtful, siteName, useNarrow } from './common'
 
 const SORTS = [
   ['name', 'Name (A–Z)', null],
@@ -35,7 +35,7 @@ function ProductCards({ rows, resetKey, onOpen, onReview }) {
             <RefreshButton productId={r.product_id} name={r.name} />
           </div>
           <div className="pi-card-ours">
-            <span>Roopsee <b>{inr(r.our_price)}</b></span>
+            <span>Roopsee <b className={`pi-price${toneClass(r.our_price, rowPrices(r))}`}>{inr(r.our_price)}</b></span>
             <Gap ours={r.our_price} theirs={r.cheapest_price} gap={r.gap} />
           </div>
           <div className="pi-card-shops">
@@ -74,7 +74,7 @@ export default function Comparison({ rows, filters, onOpen, onReview }) {
       </div>
     ) },
     { label: 'Our price', num: true, sortBy: 'our_price', render: (r) => (
-      <div className="pi-cell end" title={r.our_mrp ? `MRP ${inr(r.our_mrp)}` : undefined}><b>{inr(r.our_price)}</b>{r.our_mrp > r.our_price ? <span className="pi-sub no-copy">{pct(r.our_discount, 0)} off</span> : null}</div>
+      <div className="pi-cell end" title={r.our_mrp ? `MRP ${inr(r.our_mrp)}` : undefined}><b className={`pi-price ours${toneClass(r.our_price, rowPrices(r))}`} title={toneText(r.our_price, rowPrices(r)) || undefined}>{inr(r.our_price)}</b>{r.our_mrp > r.our_price ? <span className="pi-sub no-copy">{pct(r.our_discount, 0)} off</span> : null}</div>
     ) },
     ...SITES.map(([k, label]) => ({ label, sortBy: (r) => r.sites[k]?.price ?? null, render: (r) => <ShopPrice row={r} site={k} onReview={onReview} /> })),
     { label: 'Lowest ever', num: true, cls: 'nw', sortBy: (r) => r.lowest?.price ?? null, render: (r) => (r.lowest
@@ -109,7 +109,7 @@ export default function Comparison({ rows, filters, onOpen, onReview }) {
           {filtering && <button type="button" className="pi-link" onClick={clear}>Clear filters</button>}
         </div>
       </div>
-      <Card title={`${num(shown.length)} ${shown.length === 1 ? 'product' : 'products'}`} sub="Green = lowest shop price · amber = needs checking"
+      <Card title={`${num(shown.length)} ${shown.length === 1 ? 'product' : 'products'}`} sub={<ToneLegend />}
         right={<ExportBtn name="price-comparison" rows={shown} fields={exportFields} />}>
         {narrow ? <ProductCards rows={shown} resetKey={resetKey} onOpen={onOpen} onReview={onReview} />
           : <div className="pi-table"><Table key={sort} id="prices-compare" scroll pinFirst rows={shown} cols={cols} onRow={(r) => onOpen(r.product_id)} resetKey={resetKey} empty="No product matches these filters." /></div>}

@@ -61,7 +61,7 @@
 .pi-filter-row .search-field { flex: 1 1 180px; max-width: 330px; }
 .pi-filter-row select.field { max-width: 100%; }
 .pi-toggle { display: inline-flex; align-items: center; gap: 5px; color: var(--text-secondary); font-size: 12px; cursor: pointer; }
-.pi-checkchip::before { content: '●'; margin-right: 5px; color: var(--warning); font-size: 9px; vertical-align: middle; }
+.pi-checkchip::before { content: '●'; margin-right: 5px; color: var(--text-secondary); font-size: 9px; vertical-align: middle; }
 
 /* ---------- comparison table ---------- */
 .pi-table th, .pi-table td { padding-left: 8px; padding-right: 8px; }
@@ -72,10 +72,15 @@
 .pi-price { display: inline-block; margin-left: -6px; padding: 0 6px; border-radius: 5px; color: var(--text-primary); font-weight: 600; font-variant-numeric: tabular-nums; text-decoration: none; }
 .pi-price:hover { text-decoration: underline; }
 .pi-price .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.pi-price.lowest { background: var(--good-bg); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--good) 45%, transparent); }
-.pi-price.lowest.doubt { background: var(--warning-bg); box-shadow: inset 0 0 0 1px var(--warning); }
-.pi-flag { margin-top: 2px; padding: 0 6px; border: 0; border-radius: 4px; background: var(--warning-bg); color: var(--text-primary); font-size: 11px; line-height: 17px; cursor: pointer; }
-.pi-flag::before { content: '● '; color: var(--warning); font-size: 8px; }
+/* price colours across Roopsee and the shops (the rule is priceTone in prices/common.jsx): green cheapest, yellow near, red expensive. Text keeps the normal ink. */
+.pi-price { border: 1px solid transparent; }
+.tone-green { --tone: var(--good); }
+.tone-yellow { --tone: var(--tone-near); }
+.tone-red { --tone: var(--critical); }
+.pi-price[class*='tone-'], .pi-low[class*='tone-'], .pi-swatch[class*='tone-'] { border-color: var(--tone); background: color-mix(in srgb, var(--tone) 18%, transparent); }
+.pi-price.ours { margin-left: 0; margin-right: -6px; }
+.pi-flag { margin-top: 2px; padding: 0 6px; border: 1px dashed var(--text-secondary); border-radius: 4px; background: transparent; color: var(--text-primary); font-size: 11px; line-height: 17px; cursor: pointer; }
+.pi-flag::before { content: '● '; color: var(--text-secondary); font-size: 8px; }
 .pi-flag:hover { text-decoration: underline; }
 .pi-gap { display: grid; gap: 1px; white-space: nowrap; }
 .pi-gap b { justify-self: end; font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -99,7 +104,7 @@
 .pi-card-shops { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding-top: 8px; border-top: 1px solid var(--grid); }
 .pi-card-shops .pi-cell { min-width: 0; white-space: normal; }
 .pi-card-shops .pi-price { margin-left: 0; }
-.pi-card-shops .pi-price:not(.lowest) { padding-left: 0; }
+.pi-card-shops .pi-price:not([class*='tone-']) { padding-left: 0; }
 
 /* ---------- pop-up (a product's price history) ---------- */
 .modal-back { position: fixed; inset: 0; z-index: 90; background: rgba(15, 23, 42, .45); display: grid; place-items: center; padding: 16px; }
@@ -110,7 +115,11 @@
 .pi-modal-title h3 { margin: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .pi-shopcards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .pi-shopcard { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; padding: 10px; border: 1px solid var(--border); border-radius: 8px; }
-.pi-shopcard.lowest { border-color: var(--good); }
+.pi-shopcard[class*='tone-'] { border-color: var(--tone); background: color-mix(in srgb, var(--tone) 7%, transparent); }
+.pi-low { border: 1px solid var(--border); color: var(--text-primary); }
+.pi-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
+.pi-legend > span { display: inline-flex; align-items: center; gap: 5px; }
+.pi-swatch { display: inline-block; width: 16px; height: 12px; border: 1px solid transparent; border-radius: 3px; }
 .pi-shopcard .pi-gap b { justify-self: start; }
 .pi-shopcard-head { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 .pi-shopcard-head i { width: 9px; height: 9px; border-radius: 50%; }
@@ -206,3 +215,8 @@
   .pi-visits-filters label { flex: 1 1 100%; justify-content: space-between; }
   .pi-visits-filters select.field { flex: 1; max-width: 260px; }
 }
+
+/* the "near the cheapest" yellow; green and red are the dashboard's own */
+:root { --tone-near: #efcc00; }
+@media (prefers-color-scheme: dark) { :root:where(:not([data-theme='light'])) { --tone-near: #f5e000; } }
+:root[data-theme='dark'] { --tone-near: #f5e000; }

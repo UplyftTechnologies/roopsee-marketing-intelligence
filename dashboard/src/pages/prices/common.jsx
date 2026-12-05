@@ -22,6 +22,33 @@ export const age = (t) => {
 }
 export const thumb = (img) => String(img || '').split(/[,\s]+/).find((x) => x.startsWith('http')) || null
 
+/* ---------- price colours: one rule for every screen, across Roopsee and the shops ---------- */
+const NEAR = 0.05  // "near the cheapest": at most this much above it
+const priced = (all) => all.filter((x) => x > 0)
+/** 'green' cheapest · 'yellow' near the cheapest · 'red' dearer · '' when there is nothing to compare with. */
+export const priceTone = (price, all) => {
+  const p = priced(all)
+  if (!(price > 0) || p.length < 2) return ''
+  const low = Math.min(...p)
+  return price <= low + 0.005 ? 'green' : price <= low * (1 + NEAR) + 0.005 ? 'yellow' : 'red'
+}
+export const toneClass = (price, all) => { const t = priceTone(price, all); return t ? ` tone-${t}` : '' }
+export const toneText = (price, all) => {
+  const t = priceTone(price, all)
+  if (!t) return ''
+  const low = Math.min(...priced(all))
+  return t === 'green' ? 'Cheapest of all' : `${(((price - low) / low) * 100).toFixed(1)}% above the cheapest`
+}
+/** The prices of one product side by side: ours, then each shop's. */
+export const rowPrices = (row) => [row.our_price, ...SITES.map(([k]) => (row.sites[k]?.state === 'priced' ? row.sites[k].price : null))]
+export function ToneLegend() {
+  return (
+    <span className="pi-legend">
+      {[['green', 'Cheapest'], ['yellow', `Near: up to ${NEAR * 100}% above`], ['red', 'Expensive']].map(([t, text]) => <span key={t}><i className={`pi-swatch tone-${t}`} aria-hidden="true" />{text}</span>)}
+    </span>
+  )
+}
+
 /* ---------- doubtful readings: shown for a person to check, never changed or left out of the numbers ---------- */
 const BIG_GAP = 0.35
 const BUNDLE = /\b(combo|pack of \d+|set of \d+|duo|kit|twin pack|multipack)\b/i
@@ -131,13 +158,12 @@ export function ShopPrice({ row, site, onReview }) {
     )
   }
   const why = doubt(row, v)
-  const lowest = v.price === row.cheapest_price
-  const tip = [v.mrp ? `MRP ${inr(v.mrp)}` : null, v.offer_price ? `Offer for some customers ${inr(v.offer_price)} (not compared)` : null,
+  const tip = [toneText(v.price, rowPrices(row)), v.mrp ? `MRP ${inr(v.mrp)}` : null, v.offer_price ? `Offer for some customers ${inr(v.offer_price)} (not compared)` : null,
     `Read ${dt(v.checked)}`, v.earlier ? 'The latest read gave no price, so this is the last one seen' : null, 'Opens the shop page'].filter(Boolean).join('\n')
   return (
     <div className="pi-cell">
-      <a className={`pi-price${lowest ? ' lowest' : ''}${why ? ' doubt' : ''}`} href={v.url} target="_blank" rel="noreferrer noopener" onClick={stop} onKeyDown={stop} title={tip}>
-        {inr(v.price)}{lowest ? <span className="sr-only"> lowest</span> : null}
+      <a className={`pi-price${toneClass(v.price, rowPrices(row))}`} href={v.url} target="_blank" rel="noreferrer noopener" onClick={stop} onKeyDown={stop} title={tip}>
+        {inr(v.price)}<span className="sr-only">, {toneText(v.price, rowPrices(row))}</span>
       </a>
       {note || <span className={`pi-sub no-copy${v.earlier ? ' old' : ''}`}>{v.discount > 0 ? `${Math.round(v.discount * 100)}% off · ` : ''}{v.earlier ? `from ${dt(v.checked).split(',')[0]}` : age(v.checked)}</span>}
       {why && <button type="button" className="pi-flag no-copy" onClick={review('matched')} onKeyDown={stop} title={why}>Check match</button>}

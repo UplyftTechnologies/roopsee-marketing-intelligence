@@ -3,7 +3,7 @@ import { CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContai
 import { day, dt, inr, num, pct, useApi } from '../../api'
 import { Chips, Loading, axis, chartTip } from '../../ui'
 import Icon from '../../components/Icon'
-import { COLOR, Gap, RefreshButton, SITES, Thumb, age, doubt, outcomeLines, siteName, useProductRun } from './common'
+import { COLOR, rowPrices, toneClass, toneText, Gap, RefreshButton, SITES, Thumb, age, doubt, outcomeLines, siteName, useProductRun } from './common'
 
 const RANGES = [{ value: '7', label: '7 days' }, { value: '30', label: '30 days' }, { value: 'all', label: 'All' }]
 
@@ -13,13 +13,13 @@ function ShopCard({ product, site, label, onFix, readOnly }) {
   const run = useProductRun(product.product_id)
   const priced = v?.state === 'priced'
   const why = doubt(product, v)
-  const lowest = priced && v.price === product.cheapest_price
+  const tone = priced ? toneClass(v.price, rowPrices(product)) : ''
   const progress = run.running ? run.sites?.[site]?.phase : null
   const result = !run.running && run.sites ? outcomeLines({ sites: run.sites }).find((x) => x.site === site) : null
   const status = v?.state === 'review' ? 'review' : priced ? 'matched' : 'none'
   return (
-    <div className={`pi-shopcard${lowest ? ' lowest' : ''}`}>
-      <div className="pi-shopcard-head"><i style={{ background: COLOR[site] }} /><b>{label}</b>{lowest && <span className="badge good">Lowest</span>}</div>
+    <div className={`pi-shopcard${tone}`} title={priced ? toneText(v.price, rowPrices(product)) || undefined : undefined}>
+      <div className="pi-shopcard-head"><i style={{ background: COLOR[site] }} /><b>{label}</b>{tone === ' tone-green' && <span className="badge pi-low tone-green">Cheapest</span>}</div>
       {priced ? (
         <>
           <div className="pi-shopcard-price">{inr(v.price)}{v.mrp > v.price && <span className="pi-sub"><s>{inr(v.mrp)}</s> {pct(v.discount, 0)} off</span>}</div>
@@ -92,13 +92,19 @@ function Graph({ data: d, product, mark }) {
 /** The pop-up of one product: what each shop asks now, and the graph of every price read. */
 /** What was asked at the moment of a session event. */
 function Then({ then }) {
-  const cell = (label, v, sub) => <div className="pi-shopcard"><div className="pi-shopcard-head"><b>{label}</b></div>{v == null ? <span className="pi-sub">unknown</span> : <div className="pi-shopcard-price">{inr(v)}</div>}{sub}</div>
+  const all = [then.price, ...SITES.map(([k]) => then.shops[k])]
+  const cell = (label, v, sub) => (
+    <div className={`pi-shopcard${toneClass(v, all)}`} title={toneText(v, all) || undefined}>
+      <div className="pi-shopcard-head"><b>{label}</b>{toneClass(v, all) === ' tone-green' && <span className="badge pi-low tone-green">Cheapest then</span>}</div>
+      {v == null ? <span className="pi-sub">unknown</span> : <div className="pi-shopcard-price">{inr(v)}</div>}{sub}
+    </div>
+  )
   return (
     <>
       <b>At the time of this event <span className="muted" style={{ fontWeight: 400 }}>· {dt(then.at)}</span></b>
       <div className="pi-shopcards">
         {cell('Roopsee, as seen', then.price, then.price ? <><Gap ours={then.price} theirs={then.cheapest_price} gap={then.gap} /><span className="pi-sub">{then.price_source === 'recorded' ? 'recorded at a price refresh' : `from the ${then.price_source}`}{then.cheapest_site ? ` · against ${siteName(then.cheapest_site)}` : ''}</span></> : null)}
-        {SITES.map(([k, label]) => <Fragment key={k}>{cell(label, then.shops[k], k === then.cheapest_site ? <span className="badge good">Cheapest shop then</span> : null)}</Fragment>)}
+        {SITES.map(([k, label]) => <Fragment key={k}>{cell(label, then.shops[k], null)}</Fragment>)}
       </div>
       <div className="pi-sub">Only readings up to {then.fresh_hours} hours before the event are used.</div>
       <b>Now</b>
@@ -151,8 +157,8 @@ export default function History({ product, rev, onClose, onFix, onShoppers, read
         </div>
         {then && <Then then={then} />}
         <div className="pi-shopcards">
-          <div className="pi-shopcard">
-            <div className="pi-shopcard-head"><i style={{ background: 'var(--text-primary)' }} /><b>Roopsee</b></div>
+          <div className={`pi-shopcard${toneClass(product.our_price, rowPrices(product))}`} title={toneText(product.our_price, rowPrices(product)) || undefined}>
+            <div className="pi-shopcard-head"><i style={{ background: 'var(--text-primary)' }} /><b>Roopsee</b>{toneClass(product.our_price, rowPrices(product)) === ' tone-green' && <span className="badge pi-low tone-green">Cheapest</span>}</div>
             <div className="pi-shopcard-price">{inr(product.our_price)}{product.our_mrp > product.our_price && <span className="pi-sub"><s>{inr(product.our_mrp)}</s> {pct(product.our_discount, 0)} off</span>}</div>
             <span className="pi-sub">{num(product.views)} views · {num(product.orders)} orders in the report dates</span>
           </div>
