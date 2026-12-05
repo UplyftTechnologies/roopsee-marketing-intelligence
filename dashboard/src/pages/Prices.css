@@ -71,7 +71,9 @@
 .pi-cell.end { justify-items: end; min-width: 0; }
 .pi-price { display: inline-block; margin-left: -6px; padding: 0 6px; border-radius: 5px; color: var(--text-primary); font-weight: 600; font-variant-numeric: tabular-nums; text-decoration: none; }
 .pi-price:hover { text-decoration: underline; }
-.pi-price .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* the hidden words must sit inside their price: placed against the table's frame instead, they stretched the whole page to the height of every row */
+.pi-price { position: relative; }
+.pi-price .sr-only { position: absolute; top: 0; left: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* price colours across Roopsee and the shops (the rule is priceTone in prices/common.jsx): green cheapest, yellow near, red expensive. Text keeps the normal ink. */
 .pi-price { border: 1px solid transparent; }
 .tone-green { --tone: var(--good); }
