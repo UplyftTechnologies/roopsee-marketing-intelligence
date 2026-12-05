@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { dt, dur, inr, num, useApi, useFilters, usePageOffset, usePersisted } from '../api'
 import ClarityLink from '../components/ClarityLink'
+import { VisitPrices } from '../components/EventPrices'
 import { Badge, Card, Chips, ExportBtn, Loading, Pager, Search, Table, nextSort } from '../ui'
 import { STAGE, STAGE_TONE } from '../shared'
 import BulkExclude from '../components/BulkExclude'
@@ -70,6 +71,8 @@ export default function Sessions() {
   const [limit, setLimit] = usePersisted('sessions.limit', 50)
   const [panel, setPanel] = usePersisted('sessions.panel', false)
   const [sel, setSel] = useState(new Set())
+  const [compare, setCompare] = useState(null)  // the products of the visit whose price comparison is open
+  const closeCompare = useCallback(() => setCompare(null), [])
   const pins = pincode.split(/[\s,]+/).filter((x) => /^\d{6}$/.test(x)).join(',')
   const counts = useApi('/sessions/counts')
   const filters = {
@@ -203,6 +206,9 @@ export default function Sessions() {
                 onRow={(r) => f.go('session', { key: r.session_id })} rowClass={(r) => (r.is_excluded ? 'excluded' : '')} cols={[
                   { label: 'Started', cls: 'nw', sortBy: 'started_at', render: (r) => <>{dt(r.started_at)}{r.is_excluded && <div><Badge tone="bad">excluded</Badge></div>}</> },
                   { label: 'Clarity', cls: 'nw', render: (r) => <ClarityLink r={r} from={f.from} to={f.to} /> },
+                  { label: 'Prices', cls: 'nw', render: (r) => (r.products?.length
+                    ? <button type="button" className="btn small no-copy" onClick={(e) => { e.stopPropagation(); setCompare(r.products) }} title={r.products.map((p) => `${p.did}: ${p.name}`).join('\n')}>Compare prices{r.products.length > 1 ? ` (${r.products.length})` : ''}</button>
+                    : <span className="muted" title="No product could be identified in this visit">–</span>) },
                   { label: 'Who', cls: 'nw', sortBy: 'name', render: (r) => (
                     <div style={{ maxWidth: 200 }}>
                       {r.name || (r.phone10 ? <span className="mono">{r.phone10}</span> : <span className="muted" title="Never logged in on this browser">Guest</span>)}
@@ -232,6 +238,7 @@ export default function Sessions() {
                   { label: 'Session id', hidden: true, cls: 'mono nw', render: (r) => r.session_id },
                 ]} rows={rows} empty="No sessions match these filters. Try clearing a filter or widening the date range." />
               <Pager total={total} limit={limit} offset={offset} setOffset={setOffset} setLimit={setLimit} />
+              {compare && <VisitPrices products={compare} onClose={closeCompare} />}
             </Card>
           )
         }}

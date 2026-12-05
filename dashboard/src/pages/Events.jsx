@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { api, dt, num, useApi, useFilters, usePersisted } from '../api'
 import { Badge, Card, Chips, ExportBtn, Kpi, Loading, Pager, Search, Table, nextSort } from '../ui'
 import ShareLink from '../components/ShareLink'
+import { VisitPrices } from '../components/EventPrices'
 
 const KEY_ALL = '(not a key event)'
 const TEXT_SORTS = ['event_name', 'session_id', 'page', 'product', 'search_term', 'city', 'who']
@@ -107,16 +108,16 @@ function Catalogue({ scope, key_, setKey, onPick, search }) {
             <button type="button" className={`chip ${!key_ ? 'on' : ''}`} onClick={() => setKey('')}>All</button>
             {keys.map((k) => <button key={k.k} type="button" className={`chip ${key_ === k.k ? 'on' : ''}`} onClick={() => setKey(k.k)}>{k.k} ({num(k.n)})</button>)}
           </div>
-          <Card title={`${num(rows.length)} event names`} sub="click an event to see every row · Parameters and Has value come from each event’s latest 60 rows (a % means only some carry it) · click a title to sort"
+          <Card title={`${num(rows.length)} event names`} sub="click an event to see every row · tick Parameters under Columns to see them · they and Has value come from each event’s latest 60 rows (a % means only some carry it) · click a title to sort"
             right={<ExportBtn name="event-catalogue" rows={rows} fields={[['Event', 'event_name'], ['Group', 'event_key'], ['Parameters', (r) => (of(r)?.params || []).map((p) => `${p.k} (${Math.round(p.share * 100)}%)`).join('; ')], ['Has value', (r) => (of(r) ? (of(r).value_share ? 'yes' : 'no') : '')], ['Value example', (r) => of(r)?.value_example || ''], ['Events', 'events'], ['Sessions', 'sessions'], ['People', 'people'], ['First seen', 'first_seen'], ['Last seen', 'last_seen']]} />}>
-            <Table scroll onRow={(r) => onPick(r.event_name)} rows={rows} empty="No events in this range. Try a wider date range or include internal traffic." cols={[
+            <Table id="events-catalogue-2" scroll onRow={(r) => onPick(r.event_name)} rows={rows} empty="No events in this range. Try a wider date range or include internal traffic." cols={[
               { label: 'Event', key: 'event_name', cls: 'mono', sortBy: 'event_name', render: (r) => r.event_name },
               { label: 'Group', sortBy: 'event_key', render: (r) => (r.event_key === KEY_ALL ? <span className="muted">–</span> : <Badge>{r.event_key}</Badge>) },
-              { label: 'Parameters', essential: true, render: (r) => {
+              { label: 'Parameters', hidden: true, render: (r) => {
                 const c = of(r)
                 if (!c) return waiting
                 if (!c.params.length) return <span className="muted">none</span>
-                return <Params params={c.params.map((p) => ({ k: p.k, v: p.share >= 0.995 ? p.example : `${p.example} · ${Math.round(p.share * 100)}%` }))} max={3} />
+                return <Params params={c.params.map((p) => ({ k: p.k, v: p.example, share: p.share < 0.995 ? Math.round(p.share * 100) : null }))} />
               } },
               { label: 'Has value', essential: true, sortBy: (r) => of(r)?.value_share ?? -1, render: (r) => {
                 const c = of(r)
@@ -138,10 +139,16 @@ function Catalogue({ scope, key_, setKey, onPick, search }) {
 }
 
 /* ---------------------------------------------------------------- low level + slicing */
+// the key the browser keeps the column choices of the event rows under: the column names as they were before "Prices" was added, so saved choices stay
+const rowsColsKey = (auto, picked) => ['Time', 'Event', 'Parameters', 'Value', 'Score', ...auto, 'Who', 'Session', 'Page', 'Product', 'Search term', ...picked,
+  'Phone', 'Event group', 'Page type', 'Order id', 'Channel', 'Campaign', 'City · device'].join('|').slice(0, 160)
+
 function Rows({ scope, names, setNames, payload, addPayload, by, setBy, cols, setCols, sort, setSort, limit, setLimit, setKey, setChannel, resetKey }) {
   const f = useFilters()
   const [offset, setOffset] = useState(0)
   const [open, setOpen] = useState(null)
+  const [compare, setCompare] = useState(null)  // the products of the event whose price comparison is open
+  const closeCompare = useCallback(() => setCompare(null), [])
   const [builder, setBuilder] = useState({ field: '', op: '=', value: '' })
   const [vals, setVals] = useState([])
   const evNames = useApi('/events/names', {}, { scoped: false })
@@ -238,11 +245,14 @@ function Rows({ scope, names, setNames, payload, addPayload, by, setBy, cols, se
             <Card title={`${num(total)} events`} sub="click a row for everything the event carries · click a title to sort"
               right={<ExportBtn name="events" rows={list} fields={[['Time', 'at'], ['Event', 'event_name'], ['Who', 'who'], ['Phone', 'phone10'], ['Session id', 'session_id'], ['Page', 'path'], ['Product', 'product_name'],
                 ['Search term', 'search_term'], ['Match score', (r) => r.score ?? r.score_note ?? ''], ['Parameters', (r) => r.params.map((p) => `${p.k}: ${p.v}`).join('; ')], ['Value', 'value'], ['Score taken from', 'score_from'], ['Order', 'order_id'], ['City', 'city'], ['Device', 'device'], ['Channel', 'channel'], ['Campaign', 'campaign'], ...pcols.map((c) => [c, (r) => r.payload[c]])]} />}>
-              <Table scroll sort={sort} onSort={(k) => setSort(nextSort(sort, k, TEXT_SORTS))} onRow={(r) => setOpen(r.id)} rowClass={(r) => (r.is_excluded ? 'excluded' : '')} rows={list}
+              <Table id={rowsColsKey(autoCols, pcols)} scroll sort={sort} onSort={(k) => setSort(nextSort(sort, k, TEXT_SORTS))} onRow={(r) => setOpen(r.id)} rowClass={(r) => (r.is_excluded ? 'excluded' : '')} rows={list}
                 empty="No events match these filters. Try removing a filter or widening the date range." cols={[
                   { label: 'Time', cls: 'nw', sortBy: 'ts', render: (r) => <>{dt(r.at)}{r.is_dup && <div><Badge>repeat</Badge></div>}</> },
                   { label: 'Event', cls: 'mono', sortBy: 'event_name', render: (r) => r.event_name },
-                  { label: 'Parameters', essential: true, render: (r) => <Params params={r.params.filter((p) => !autoCols.includes(p.k))} /> },
+                  { label: 'Prices', cls: 'nw', render: (r) => (r.products?.length
+                    ? <button type="button" className="btn small no-copy" onClick={(e) => { e.stopPropagation(); setCompare(r.products.map((p) => ({ ...p, at: r.at, did: r.event_name }))) }} title={r.products.map((p) => p.name).join(', ')}>Compare prices{r.products.length > 1 ? ` (${r.products.length})` : ''}</button>
+                    : <span className="muted" title="No product could be identified for this event">–</span>) },
+                  { label: 'Parameters', key: 'params', hidden: true, render: (r) => <Params params={r.params.filter((p) => !autoCols.includes(p.k))} /> },  // its own column id: unticked even where an earlier choice had it on
                   { label: 'Value', essential: true, render: (r) => (r.value ? <span className="mono trunc" style={{ display: 'block', maxWidth: 220 }} title={r.value}>{r.value}</span> : <span className="muted">–</span>) },
                   { label: 'Score', essential: true, num: true, sortBy: 'score', render: (r) => <Score r={r} /> },
                   ...autoCols.map((c) => ({ label: c, cls: 'mono', render: (r) => r.params.find((p) => p.k === c)?.v ?? <span className="muted">–</span> })),
@@ -261,6 +271,7 @@ function Rows({ scope, names, setNames, payload, addPayload, by, setBy, cols, se
                   { label: 'City · device', cls: 'nw', sortBy: 'city', render: (r) => `${r.city || '–'} · ${r.is_app ? 'App' : r.device || '–'}` },
                 ]} />
               <Pager total={total} limit={limit} offset={offset} setOffset={setOffset} setLimit={setLimit} />
+              {compare && <VisitPrices products={compare} onClose={closeCompare} />}
             </Card>
           </>
         )}
@@ -278,19 +289,23 @@ export function Score({ r }) {
   return <span className="muted">–</span>
 }
 
-/** An event's parameters as small name: value chips, right in the table cell. */
+/** An event's parameters as an aligned name / value list in the table cell. `share` (percent) marks one only some rows carry. */
 export function Params({ params, max = 4 }) {
   const [all, setAll] = useState(false)
   if (!params || !params.length) return <span className="muted">–</span>
   const shown = all ? params : params.slice(0, max)
   return (
-    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, minWidth: 360, maxWidth: 560 }} onClick={(e) => e.stopPropagation()}>
-      {shown.map((p) => (
-        <span key={p.k} className="chip" style={{ cursor: 'default', maxWidth: 220 }} title={`${p.k}: ${p.v}`}>
-          <span className="muted">{p.k}:</span> <span className="trunc" style={{ display: 'inline-block', maxWidth: 140, verticalAlign: 'bottom' }}>{p.v}</span>
-        </span>
-      ))}
-      {params.length > max && <button type="button" className="btn small" onClick={() => setAll(!all)}>{all ? 'less' : `+${params.length - max} more`}</button>}
+    <div className="ev-params" onClick={(e) => e.stopPropagation()}>
+      <dl>
+        {shown.map((p) => (
+          <div key={p.k} title={`${p.k}: ${p.v}${p.share != null ? ` (carried by ${p.share}% of rows)` : ''}`}>
+            <dt>{p.k}</dt>
+            <dd>{String(p.v)}</dd>
+            <span className="ev-share">{p.share != null ? `${p.share}%` : ''}</span>
+          </div>
+        ))}
+      </dl>
+      {params.length > max && <button type="button" className="ev-more no-copy" aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Show less' : `Show ${params.length - max} more`}</button>}
     </div>
   )
 }

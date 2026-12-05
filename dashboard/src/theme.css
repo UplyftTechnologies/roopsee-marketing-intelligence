@@ -556,3 +556,15 @@ tr.x-row > td { background: var(--surface-2); padding: 10px 14px; }
 @media (prefers-reduced-motion: reduce) {
   .app, .rail { transition: none; }
 }
+
+/* an event's parameters inside a table cell (Events tab) */
+.ev-params { width: 360px; max-width: 100%; }
+.ev-params dl { margin: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.ev-params dl > div { display: grid; grid-template-columns: 132px minmax(0, 1fr) 36px; gap: 8px; align-items: baseline; padding: 3px 10px; font-size: 12px; line-height: 1.5; }
+.ev-params dl > div:nth-child(even) { background: var(--surface-2); }
+.ev-params dt, .ev-params dd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ev-params dt { color: var(--text-muted); }
+.ev-params dd { margin: 0; color: var(--text-primary); font-weight: 500; }
+.ev-share { color: var(--text-muted); font-size: 11px; text-align: right; font-variant-numeric: tabular-nums; }
+.ev-more { margin-top: 4px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; }
+.ev-more:hover { text-decoration: underline; }

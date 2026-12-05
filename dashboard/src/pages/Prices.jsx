@@ -115,7 +115,7 @@ export default function Prices() {
     setTab('compare')
   }
   const review = st.data ? SITES.reduce((n, [k]) => n + (st.data.sites[k]?.review || 0), 0) : 0
-  const showShoppers = (id) => { setHistId(null); setShopId(id); sessionStorage.setItem('mi:prices.shop.view', JSON.stringify('graph')); setReviewTarget(null); setTab('shoppers') }
+  const showShoppers = (id) => { setHistId(null); setShopId(id); sessionStorage.setItem('mi:prices.shop.view', JSON.stringify('graph')); sessionStorage.removeItem('mi:prices.shop.find'); setReviewTarget(null); setTab('shoppers') }
   const tabs = [['compare', 'Comparison'], ['analysis', 'Analysis'], ['shoppers', 'Price vs shoppers'], ['review', 'Review matches', review], ['log', 'Refresh log']]
   const hist = histId && products.get(histId)  // looked up each time, so the pop-up shows refreshed prices
   return (

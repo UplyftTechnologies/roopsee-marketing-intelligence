@@ -750,6 +750,29 @@ def _demand(d_from, d_to, include_excluded) -> dict:
     return out
 
 
+def _lowest_ever() -> dict:
+    """product -> the lowest price ever recorded for it (all dates), who asked it ('ours' or a shop) and when each last did.
+    A shop's readings count only from the page currently matched, the same one the comparison shows."""
+    reads = []
+    if _have("price_snapshots") and _have("price_matches"):
+        reads.append("""SELECT s.product_id, s.site, s.price, s.fetched_at AS t FROM price_snapshots s
+                        JOIN price_matches m ON m.product_id = s.product_id AND m.site = s.site AND m.url = s.url AND m.status = 'matched' WHERE s.ok AND s.price > 0""")
+    if _have("price_own"):
+        reads.append("SELECT product_id, 'ours' AS site, price, fetched_at AS t FROM price_own WHERE price > 0")
+    if not reads:
+        return {}
+    out = {}
+    for r in q(f"""WITH r AS ({" UNION ALL ".join(reads)}), low AS (SELECT * FROM r QUALIFY price = min(price) OVER (PARTITION BY product_id))
+                   SELECT product_id, site, price, max(t) AS t FROM low GROUP BY 1, 2, 3"""):
+        x = out.setdefault(r["product_id"], {"price": r["price"], "on": [], "at": r["t"]})
+        x["on"].append(r["site"])
+        x["at"] = max(x["at"], r["t"])
+    order = ("ours", *P.SITES)
+    for x in out.values():
+        x["on"].sort(key=order.index)
+    return out
+
+
 def _position(gap):
     if gap is None:
         return "no_data"
@@ -763,6 +786,7 @@ def _rows(d_from=None, d_to=None, include_excluded=False) -> list[dict]:
         for r in q(LATEST):
             latest.setdefault(r["product_id"], {})[r["site"]] = r
     dem = _demand(d_from, d_to, include_excluded)
+    lowest = _lowest_ever()
     matches = _matches() if _have("price_matches") else {}
     out = []
     for p in prods:
@@ -774,7 +798,7 @@ def _rows(d_from=None, d_to=None, include_excluded=False) -> list[dict]:
         out.append({**{k: p[k] for k in ("product_id", "name", "brand", "category", "type", "size", "image")}, "our_price": ours, "our_mrp": mrp,
                     "our_discount": round(1 - ours / mrp, 4) if ours and mrp else None, "sites": sites, "cheapest_site": cheapest,
                     "cheapest_price": priced.get(cheapest) if cheapest else None, "gap": gap, "position": _position(gap),
-                    "saving_needed": round(ours - priced[cheapest], 2) if cheapest and gap and gap > 0 else 0,
+                    "saving_needed": round(ours - priced[cheapest], 2) if cheapest and gap and gap > 0 else 0, "lowest": lowest.get(p["product_id"]),
                     **dem.get(p["product_id"], {"views": 0, "carts": 0, "orders": 0, "units": 0, "revenue": 0.0})})
     return out
 

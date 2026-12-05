@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Bar, BarChart, CartesianGrid, ComposedChart, Legend, Line, LineChart, ReferenceArea, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { day, dt, inr, num, pct, useApi, useFilters, usePersisted } from '../../api'
-import { Badge, Card, Chips, ExportBtn, Legend as Key, Loading, Table, axis, chartTip } from '../../ui'
+import { Badge, Card, Chips, ExportBtn, Legend as Key, Loading, Search, Table, axis, chartTip } from '../../ui'
 import ClarityLink from '../../components/ClarityLink'
 import { COLOR, SITES, gapText, gapTone, siteName } from './common'
 
@@ -16,14 +16,19 @@ const NOTE = 'Checkout events carry no product list: the cart is worked out from
 const SHADE = { views: 0.16, carts: 0.34, checkout: 0.56, left: 0.82 }
 const START = ['views', 'carts', 'orders']
 
+/** Every word typed must be in one of the fields (any order, any case). */
+const matches = (text, ...fields) => { const hay = fields.filter(Boolean).join(' ').toLowerCase(); return text.toLowerCase().split(/\s+/).every((w) => hay.includes(w)) }
+
 const money = (v) => (v == null ? <span className="muted">–</span> : inr(v))
 
 const exportFields = [['When', 'at'], ['Name', 'name'], ['Phone', 'phone10'], ['Product', 'product'], ['Brand', 'brand'], ['Stage', (r) => STAGE[r.stage][0]], ['Price seen', 'price'], ['Price from', 'price_source'],
   ['Cheapest shop', (r) => (r.cheapest_site ? siteName(r.cheapest_site) : '')], ['Cheapest price', 'cheapest_price'], ['Gap', (r) => (r.gap == null ? '' : gapText(r.gap))], ['Our price now', 'price_now'], ['Now cheaper by', 'now_cheaper_by'],
   ['Cart total', 'cart_total'], ['Delivery fee', 'delivery_fee'], ['Handling fee', 'handling_fee'], ['Coupon', 'coupon'], ['Payment', 'payment'], ['Cart contents', (r) => CART[r.cart] || ''], ['Bought later', 'bought_later'], ['Session id', 'session_id']]
 
-function Visits({ rows, name, title, sub, withProduct, empty, right }) {
+function Visits({ rows: all, name, title, sub, note = NOTE, withProduct, empty, filters }) {
   const f = useFilters()
+  const [search, setSearch] = usePersisted(`prices.shop.q.${name}`, '')
+  const rows = search.trim() ? all.filter((r) => matches(search.trim(), r.name, r.phone10, r.session_id, ...(withProduct ? [r.product, r.brand, r.product_id] : []))) : all
   const cols = [
     { label: 'When', cls: 'nw', sortBy: 'at', render: (r) => dt(r.at) },
     { label: 'Clarity', cls: 'nw', render: (r) => (r.started_at ? <ClarityLink r={r} from={f.from} to={f.to} /> : <span className="muted">–</span>) },
@@ -42,9 +47,17 @@ function Visits({ rows, name, title, sub, withProduct, empty, right }) {
     { label: 'Bought later', cls: 'nw', sortBy: 'bought_later', render: (r) => (r.bought_later ? dt(r.bought_later) : <span className="muted">{r.stage === 'left' ? 'no' : '–'}</span>) },
   ]
   return (
-    <Card title={title} sub={sub} right={<>{right}<ExportBtn name={name} rows={rows} fields={exportFields} /></>}>
-      <Table id={`prices-shop-${withProduct ? 'left' : 'product'}`} scroll rows={rows} cols={cols} onRow={(r) => f.go('session', { key: r.session_id })} empty={empty} />
-    </Card>
+    <div className="pi-visits">
+      <Card title={title(rows)} sub={sub} right={<ExportBtn name={name} rows={rows} fields={exportFields} />}>
+        <div className="pi-visits-bar">
+          <Search value={search} onChange={setSearch} placeholder={withProduct ? 'Search name, phone, product, brand or session id…' : 'Search name, phone or session id…'} />
+          {search.trim() && <span className="muted pi-visits-count" role="status">{num(rows.length)} of {num(all.length)} rows match</span>}
+          {filters && <div className="pi-visits-filters">{filters}</div>}
+        </div>
+        <details className="pi-visits-note"><summary>How to read this list</summary><p>{note}</p></details>
+        <Table id={`prices-shop-${withProduct ? 'left' : 'product'}`} scroll pinFirst rows={rows} cols={cols} onRow={(r) => f.go('session', { key: r.session_id })} empty={search.trim() && all.length ? 'No row matches the search.' : empty} />
+      </Card>
+    </div>
   )
 }
 
@@ -171,7 +184,7 @@ function Product({ id, rev }) {
   const s = useApi('/prices/shoppers/product', { product_id: id, rev })
   const [selected, setSelected] = useState('')
   const [stage, setStage] = useState('acted')
-  const [layout, setLayout] = usePersisted('prices.shop.layout', 'combined')
+  const [layout, setLayout] = usePersisted('prices.shop.graphs', 'separate')
   const f = useFilters()
   useEffect(() => setSelected(''), [id, f.from, f.to])
   return (
@@ -187,18 +200,22 @@ function Product({ id, rev }) {
               {ACTIVITY.map(([k, label]) => <div key={k} className="sc static"><span className="sc-label">{label}</span><span className="sc-value">{num(d.totals[k])}</span><span className="sc-note">{k === 'orders' ? 'valid orders' : 'visits'}</span></div>)}
             </div>
             <Card title="Prices and shoppers by day" sub="Red shading: a shop was more than 1% cheaper than us that day. Click a day to list its visits."
-              right={<Chips value={layout} onChange={setLayout} options={[{ value: 'combined', label: 'Combined chart' }, { value: 'separate', label: 'Separate graphs' }]} />}>
+              right={<Chips value={layout} onChange={setLayout} options={[{ value: 'separate', label: 'Separate graphs' }, { value: 'combined', label: 'Combined chart' }]} />}>
               {!d.days.length ? <div className="empty">Nothing recorded for this product in these dates.</div>
                 : layout === 'separate' ? <DayCharts days={d.days} selected={selected} onDay={pick} />
                   : <CombinedChart days={d.days} selected={selected} onDay={pick} />}
             </Card>
-            <Visits rows={rows} name="product-visits" title={`${num(rows.length)} ${rows.length === 1 ? 'visit' : 'visits'}${selected ? ` on ${day(selected)}` : ''}`} sub={`Click a row for the full session. ${NOTE}`}
+            <Visits rows={rows} name="product-visits" title={(r) => `${num(r.length)} ${r.length === 1 ? 'visit' : 'visits'}${selected ? ` on ${day(selected)}` : ''}`} sub="Click a row for the full session"
               empty="No visit matches. Try “All, with views only” or another day."
-              right={<>
-                <select className="field" value={selected} onChange={(e) => setSelected(e.target.value)} aria-label="Day"><option value="">All days</option>{d.days.filter((x) => x.views || x.carts || x.checkout).map((x) => <option key={x.day} value={x.day}>{day(x.day)}</option>)}</select>
-                <select className="field" value={stage} onChange={(e) => setStage(e.target.value)} aria-label="How far the visit got">
-                  <option value="acted">Added or reached checkout</option><option value="added">Added to cart</option><option value="checkout">Reached checkout</option><option value="left">Left at checkout</option><option value="all">All, with views only</option>
-                </select>
+              filters={<>
+                <label><span>Day</span>
+                  <select className="field" value={selected} onChange={(e) => setSelected(e.target.value)} aria-label="Day"><option value="">All days</option>{d.days.filter((x) => x.views || x.carts || x.checkout).map((x) => <option key={x.day} value={x.day}>{day(x.day)}</option>)}</select>
+                </label>
+                <label><span>Got to</span>
+                  <select className="field" value={stage} onChange={(e) => setStage(e.target.value)} aria-label="How far the visit got">
+                    <option value="acted">Added or reached checkout</option><option value="added">Added to cart</option><option value="checkout">Reached checkout</option><option value="left">Left at checkout</option><option value="all">All, with views only</option>
+                  </select>
+                </label>
               </>} />
           </>
         )
@@ -210,30 +227,43 @@ function Product({ id, rev }) {
 export default function Shoppers({ rev, productId, setProductId }) {
   const s = useApi('/prices/shoppers', { rev })
   const [view, setView] = usePersisted('prices.shop.view', 'graph')
+  const [find, setFind] = usePersisted('prices.shop.find', '')
   return (
     <Loading state={s}>
       {(d) => {
         const winback = d.left.filter((r) => r.now_cheaper_by)
-        const current = d.products.find((p) => p.product_id === productId) ? productId : productId || d.products[0]?.product_id
-        const listed = d.products.some((p) => p.product_id === current)
+        const found = find.trim() ? d.products.filter((p) => matches(find.trim(), p.name, p.brand, p.product_id)) : d.products
+        const chosen = found.some((p) => p.product_id === productId)
+        // a search shows its best match (the most viewed) unless the chosen product is among the matches
+        const current = chosen ? productId : find.trim() ? found[0]?.product_id : productId || found[0]?.product_id
+        const listed = found.some((p) => p.product_id === current)
         return (
           <>
             <Chips value={view} onChange={setView} options={[{ value: 'graph', label: 'Product graph' }, { value: 'left', label: `Left at checkout ${num(d.left.length)}` }, { value: 'winback', label: `Win-back ${num(winback.length)}` }, { value: 'bands', label: 'Price gap bands' }]} />
             {view === 'graph' && (current ? (
               <>
                 <div className="pi-filter-row">
+                  <Search value={find} onChange={setFind} placeholder="Search a product, brand or product id…" />
                   <select className="field" value={current} onChange={(e) => setProductId(e.target.value)} aria-label="Product" style={{ maxWidth: 620 }}>
                     {!listed && <option value={current}>{current} (no activity in these dates)</option>}
-                    {d.products.map((p) => <option key={p.product_id} value={p.product_id}>{`${p.name} · ${num(p.views)} views, ${num(p.carts)} carts, ${num(p.left)} left, ${num(p.orders)} orders`}</option>)}
+                    {found.map((p) => <option key={p.product_id} value={p.product_id}>{`${p.name} · ${num(p.views)} views, ${num(p.carts)} carts, ${num(p.left)} left, ${num(p.orders)} orders`}</option>)}
                   </select>
+                  {find.trim() && <span className="muted" style={{ fontSize: 12 }}>{num(found.length)} of {num(d.products.length)} products match</span>}
                 </div>
                 <Product key={current} id={current} rev={rev} />
               </>
+            ) : find.trim() ? (
+              <>
+                <div className="pi-filter-row"><Search value={find} onChange={setFind} placeholder="Search a product, brand or product id…" /></div>
+                <div className="empty">No product with activity in these dates matches “{find.trim()}”.</div>
+              </>
             ) : <div className="empty">No product was viewed or added to a cart in these dates.</div>)}
-            {view === 'left' && <Visits withProduct rows={d.left} name="left-at-checkout" title={`${num(d.left.length)} products left at checkout, in ${num(d.summary.left_visits || 0)} visits`}
-              sub={`One row per product in the cart. ${NOTE} ${d.summary.cart_unknown ? `${num(d.summary.cart_unknown)} of ${num(d.summary.checkout_visits)} checkout visits are not listed: their cart could not be worked out.` : ''}`} empty="Nobody left checkout with a known product in these dates." />}
-            {view === 'winback' && <Visits withProduct rows={winback} name="win-back" title={`${num(winback.length)} rows: we are cheaper now than what they saw`}
-              sub="Left at checkout, have not bought the product since, and our price today is lower than the price they saw. Nothing is sent to anyone: export the list to follow up." empty="No one who left saw a higher price than today’s in these dates." />}
+            {view === 'left' && <Visits withProduct rows={d.left} name="left-at-checkout" title={(r) => `${num(r.length)} products left at checkout, in ${num(new Set(r.map((x) => x.session_id)).size)} visits`}
+              sub="One row per product in the cart · click a row for the full session"
+              note={`${NOTE} ${d.summary.cart_unknown ? `${num(d.summary.cart_unknown)} of ${num(d.summary.checkout_visits)} checkout visits are not listed: their cart could not be worked out.` : ''}`} empty="Nobody left checkout with a known product in these dates." />}
+            {view === 'winback' && <Visits withProduct rows={winback} name="win-back" title={(r) => `${num(r.length)} rows: we are cheaper now than what they saw`}
+              sub="Left at checkout, not bought since, and cheaper at Roopsee today than the price they saw"
+              note={`Nothing is sent to anyone: export the list to follow up. ${NOTE}`} empty="No one who left saw a higher price than today’s in these dates." />}
             {view === 'bands' && (
               <Card title="Cart rate by price gap, all products" sub={`Each row counts visit–product pairs by how our price compared with the cheapest shop at that moment (readings up to ${d.summary.fresh_hours} h old). ${num(d.summary.band_unknown || 0)} pairs have no price to compare and are left out. Different products fall in different rows, so read differences with care.`}>
                 <Table id="prices-shop-bands" rows={d.bands} cols={[

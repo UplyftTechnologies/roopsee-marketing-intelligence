@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { inr, num, pct } from '../../api'
+import { day, inr, num, pct } from '../../api'
 import { Card, Chips, ExportBtn, Search, Table } from '../../ui'
 import { Gap, RefreshButton, SITES, STATE_TEXT, ShopPrice, Thumb, rowDoubtful, siteName, useNarrow } from './common'
 
@@ -11,10 +11,13 @@ const SORTS = [
   ['views', 'Most viewed', (r) => r.views],
 ]
 const CARDS = 30  // product cards drawn at a time on a phone
+const platforms = (r) => (r.lowest ? r.lowest.on.map((k) => (k === 'ours' ? 'Roopsee' : siteName(k))).join(', ') : '')
+/** A lowest price far under ours may be a wrong page or a combo: say so, never hide it. */
+const oddLow = (r) => r.lowest && r.our_price && r.lowest.price < r.our_price * 0.65
 
 const exportFields = [['Product id', 'product_id'], ['Product', 'name'], ['Brand', 'brand'], ['Size', 'size'], ['Our price', 'our_price'], ['Our MRP', 'our_mrp'],
   ...SITES.flatMap(([k, l]) => [[`${l} price`, (r) => r.sites[k]?.price ?? ''], [`${l} MRP`, (r) => r.sites[k]?.mrp ?? ''], [`${l} status`, (r) => STATE_TEXT[r.sites[k]?.state] || ''], [`${l} link`, (r) => r.sites[k]?.url ?? '']]),
-  ['Cheapest site', 'cheapest_site'], ['Cheapest price', 'cheapest_price'], ['Our gap', 'gap'], ['Views', 'views'], ['Add to cart', 'carts'], ['Orders', 'orders'], ['Revenue', 'revenue']]
+  ['Cheapest site', 'cheapest_site'], ['Cheapest price', 'cheapest_price'], ['Lowest ever', (r) => r.lowest?.price ?? ''], ['Lowest on', platforms], ['Lowest last seen', (r) => (r.lowest ? String(r.lowest.at).slice(0, 10) : '')], ['Our gap', 'gap'], ['Views', 'views'], ['Add to cart', 'carts'], ['Orders', 'orders'], ['Revenue', 'revenue']]
 
 function ProductCards({ rows, resetKey, onOpen, onReview }) {
   const [count, setCount] = useState(CARDS)
@@ -38,6 +41,7 @@ function ProductCards({ rows, resetKey, onOpen, onReview }) {
           <div className="pi-card-shops">
             {SITES.map(([k, label]) => <div key={k}><span className="pi-sub">{label}</span><ShopPrice row={r} site={k} onReview={onReview} /></div>)}
           </div>
+          {r.lowest && <span className="pi-sub">Lowest ever <b>{inr(r.lowest.price)}</b> · {platforms(r)}{oddLow(r) ? ' · check match' : ''}</span>}
         </article>
       ))}
       {count < rows.length && <button type="button" className="btn" onClick={() => setCount(count + CARDS)}>Show more ({num(rows.length - count)} left)</button>}
@@ -73,6 +77,12 @@ export default function Comparison({ rows, filters, onOpen, onReview }) {
       <div className="pi-cell end" title={r.our_mrp ? `MRP ${inr(r.our_mrp)}` : undefined}><b>{inr(r.our_price)}</b>{r.our_mrp > r.our_price ? <span className="pi-sub no-copy">{pct(r.our_discount, 0)} off</span> : null}</div>
     ) },
     ...SITES.map(([k, label]) => ({ label, sortBy: (r) => r.sites[k]?.price ?? null, render: (r) => <ShopPrice row={r} site={k} onReview={onReview} /> })),
+    { label: 'Lowest ever', num: true, cls: 'nw', sortBy: (r) => r.lowest?.price ?? null, render: (r) => (r.lowest
+      ? <div className="pi-cell end" title="The lowest price recorded on any of the four, in all dates"><b>{inr(r.lowest.price)}</b>{oddLow(r) ? <span className="pi-sub no-copy" title="Far below our price: the page may be a combo or the wrong product">check match</span> : null}</div>
+      : <span className="muted">–</span>) },
+    { label: 'Lowest on', cls: 'nw', sortBy: (r) => platforms(r) || null, render: (r) => (r.lowest
+      ? <div>{platforms(r)}<span className="pi-sub no-copy">last on {day(String(r.lowest.at).slice(0, 10))}</span></div>
+      : <span className="muted">–</span>) },
     { label: 'Our gap', num: true, cls: 'pi-stick', thCls: 'pi-stick', sortBy: (r) => r.gap ?? null, render: (r) => (
       <div className="pi-gapcell"><Gap ours={r.our_price} theirs={r.cheapest_price} gap={r.gap} /><RefreshButton productId={r.product_id} name={r.name} /></div>
     ) },

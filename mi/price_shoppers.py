@@ -361,3 +361,122 @@ def shopper_product(product_id: str, date_from: str | None = None, date_to: str 
             days.append(row)
             d += timedelta(days=1)
     return {"product": {k: p[k] for k in ("product_id", "name", "brand", "size", "image", "price")}, "totals": {**_count(xs), "orders": len(orders)}, "days": days, "visits": visits}
+
+
+# ---------------------------------------------------------------- the price pop-up of a session event
+_EVENT_KEYS = ("product_view", "add_to_cart", "wishlist", "order_placed")
+_EVENT_NAMES = ("removed_from_wishlist", "moved_cart_item_to_wishlist", "clicked_favorite_item")  # wishlist actions outside the "wishlist" group
+
+
+def _catalogue_or_none():
+    try:
+        return _Catalogue()
+    except HTTPException:  # a product sheet from an older version: the session pages must still open
+        return None
+
+
+def tag_events(session_id: str, events: list[dict], raw: dict, cat=None) -> None:
+    """Adds `products` to a session's product view, add to cart, wishlist and order events: the catalogue products each is about, with the price
+    the event or order carried. Events whose product cannot be identified get none. `raw`: event id -> its raw_event_log row (x = extra_data)."""
+    wanted = [e for e in events if e.get("event_key") in _EVENT_KEYS or e.get("event_name") in _EVENT_NAMES]
+    if not wanted:
+        return
+    cat = cat or _catalogue_or_none()
+    if not cat or not cat.rows:
+        return
+    lines, in_visit = defaultdict(dict), defaultdict(dict)
+    ids = [str(e["order_id"]).lower() for e in wanted if e.get("order_id")]
+    if any(e.get("event_key") == "order_placed" for e in wanted) and prices._have("order_lines"):
+        for r in q(f"""SELECT o.order_id, o.session_id, l.product_id, l.product_name, l.price FROM orders_clean o JOIN order_lines l ON l.order_id = o.order_id
+                       WHERE o.session_id = ? {"OR o.order_id IN (" + ",".join("?" * len(ids)) + ")" if ids else ""}""", [session_id, *ids]):
+            pid = r["product_id"] if r["product_id"] in cat.by_id else cat.exact.get((r["product_name"] or "").strip().lower())
+            if pid:
+                lines[r["order_id"]][pid] = r["price"] or None
+                if r["session_id"] == session_id:
+                    in_visit[r["order_id"]][pid] = r["price"] or None
+    for e in wanted:
+        if e.get("event_key") == "order_placed":
+            oid = str(e.get("order_id") or "").lower()
+            # the order the event names, else the visit's order when there is only one (with several we cannot tell which)
+            found = list((lines.get(oid) or (next(iter(in_visit.values())) if not oid and len(in_visit) == 1 else {})).items())
+            source = "order"
+        else:
+            r = raw.get(e.get("id")) or {}
+            f = _payload(r.get("x"))
+            found = list(dict(cat.of_event({"k": e.get("event_key"), "path": e.get("path"), "product_name": e.get("product_name")}, f)).items())
+            source = "add to cart" if e.get("event_key") == "add_to_cart" else "event"
+        if found:
+            e["products"] = [{"product_id": pid, "name": cat.by_id[pid]["name"], "price": price or None, "price_source": source if price else None} for pid, price in found]
+
+
+_ACTIONS = (("order_placed", "Ordered"), ("add_to_cart", "Added to cart"), ("wishlist", "Wishlist"), ("product_view", "Viewed"))  # furthest first
+
+
+def session_products(session_ids: list[str]) -> dict:
+    """For the session list: visit -> the products of its view, cart, wishlist and order events, one entry per product with the furthest
+    thing done with it and when (the moment the price pop-up compares), furthest first."""
+    cat = _catalogue_or_none() if session_ids and prices._have("events_clean") else None
+    if not cat or not cat.rows:
+        return {}
+    by_session, raw = defaultdict(list), {}
+    for i in range(0, len(session_ids), 500):
+        part = session_ids[i:i + 500]
+        for e in q(f"""SELECT e.id, e.session_id, e.ts_ist AS at, e.event_name, e.event_key, e.path, e.product_name, e.order_id, r.extra_data::VARCHAR AS x
+                       FROM events_clean e JOIN raw_event_log r ON r.id = e.id WHERE e.session_id IN ({','.join('?' * len(part))}) AND NOT e.is_dup
+                       AND (e.event_key IN ({','.join('?' * len(_EVENT_KEYS))}) OR e.event_name IN ({','.join('?' * len(_EVENT_NAMES))}))
+                       ORDER BY e.ts, e.id""", [*part, *_EVENT_KEYS, *_EVENT_NAMES]):
+            raw[e["id"]] = {"x": e.pop("x")}
+            by_session[e["session_id"]].append(e)
+    rank = {k: (i, label) for i, (k, label) in enumerate(_ACTIONS)}
+    out = {}
+    for sid, events in by_session.items():
+        tag_events(sid, events, raw, cat)
+        best = {}
+        for e in events:
+            r, label = rank.get(e["event_key"], rank["wishlist"])
+            if e["event_name"] == "removed_from_wishlist":
+                label = "Removed from wishlist"
+            for p in e.get("products", []):
+                old = best.get(p["product_id"])
+                if not old or r <= old["rank"]:
+                    price = p["price"] or (old["price"] if old and old["rank"] == r else None)
+                    best[p["product_id"]] = {**p, "price": price, "price_source": p["price_source"] or (old["price_source"] if price else None),
+                                             "at": e["at"], "did": label, "rank": r}
+        if best:
+            out[sid] = [{k: v for k, v in p.items() if k != "rank"} for p in sorted(best.values(), key=lambda p: p["rank"])]
+    return out
+
+
+def tag_event_rows(rows: list[dict], stored: dict) -> None:
+    """The same `products` for rows of the Events tab, which come from many visits. `stored`: event id -> its raw_event_log row."""
+    cat = _catalogue_or_none() if rows and prices._have("events_clean") else None
+    if not cat:
+        return
+    by_session = defaultdict(list)
+    for r in rows:
+        by_session[r["session_id"]].append(r)
+    for sid, part in by_session.items():
+        tag_events(sid, part, stored, cat)
+
+
+@app.get("/api/prices/product")
+def price_of_product(product_id: str, at: str | None = None, price: float | None = None, price_source: str | None = None,
+                     date_from: str | None = None, date_to: str | None = None, include_excluded: bool = False):
+    """One product's comparison row, and (with `at`, IST) what was asked at that moment. `price` = what the event itself carried."""
+    row = next((r for r in prices._rows(date_from, date_to, include_excluded) if r["product_id"] == product_id), None)
+    if not row:
+        raise HTTPException(404, "unknown product")
+    then = None
+    if at:
+        try:
+            t = datetime.fromisoformat(at).replace(tzinfo=None)
+        except ValueError:
+            raise HTTPException(422, "at must be a date and time")
+        b = _Prices()
+        then = b.at(product_id, t, price)
+        if price and price_source:
+            then["price_source"] = price_source
+        then["shops"] = {s: b.as_of(b.shop.get((product_id, s), []), t) for s in P.SITES}
+        then["at"] = at
+        then["fresh_hours"] = FRESH_HOURS
+    return {"row": row, "then": then}

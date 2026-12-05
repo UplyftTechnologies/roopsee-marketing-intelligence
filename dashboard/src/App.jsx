@@ -97,7 +97,7 @@ export default function App() {
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const [hideInternal, setHideInternal] = useState(init.prefill.share?.hide ?? true)
-  const [compare, setCompare] = useState(true)
+  const [compare, setCompare] = useState(false)
   const [deviceType, setDeviceType] = useState(() => init.prefill.share?.device ?? (() => { try { return sessionStorage.getItem('mi:device') || '' } catch { return '' } })())
   useEffect(() => { try { sessionStorage.setItem('mi:device', deviceType) } catch { /* ignore */ } }, [deviceType])
   const [salesBasis, setSalesBasis] = useState(() => init.prefill.share?.sales ?? (() => { try { return sessionStorage.getItem('mi:sales') || '' } catch { return '' } })())

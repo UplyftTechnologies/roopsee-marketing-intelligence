@@ -56,6 +56,7 @@ class PriceShoppers(unittest.TestCase):
         for pid, site, url, at, price in ((A, "nykaa", "u1", "2026-12-01 08:00:00", 450), (A, "tira", "u2", "2026-11-20 08:00:00", 100), (B, "nykaa", "u3", "2026-12-01 08:00:00", 220)):
             cls.con.execute("INSERT INTO price_snapshots (run_id, product_id, site, url, fetched_at, ok, price) VALUES (1, ?, ?, ?, ?, true, ?)", [pid, site, url, at, price])
         cls.con.execute("INSERT INTO price_own VALUES (1, ?, 490, 600, '2026-12-01 08:00:00', false)", [A])
+        cls.con.execute("INSERT INTO price_matches (product_id, site, url, status) VALUES (?, 'nykaa', 'u1', 'matched')", [A])
 
     def call(self, fn, **params):
         with patch.object(core, "CON", self.con):
@@ -86,6 +87,40 @@ class PriceShoppers(unittest.TestCase):
         self.assertEqual((looker["price"], looker["price_source"]), (490, "recorded"))
         bands = {r["band"]: r for r in self.call(S.shoppers)["bands"]}
         self.assertEqual(sum(r["views"] for r in bands.values()), 5)  # the cart carried over from the day before is not a view
+
+    def test_session_events_get_their_products(self):
+        raw = {"1": {"x": json.dumps({"product_id": A})}, "2": {"x": json.dumps({"items": [{"item_id": B, "price": 210}]})}, "3": {"x": "{}"}}
+        events = [{"id": "1", "event_key": "wishlist", "event_name": "added_to_wishlist", "path": None, "product_name": None},
+                  {"id": "2", "event_key": "add_to_cart", "event_name": "add_to_cart", "path": None, "product_name": None},
+                  {"id": "3", "event_key": "product_view", "event_name": "page_viewed_product_detail", "path": "/x", "product_name": "Product"},
+                  {"id": "4", "event_key": "order_placed", "event_name": "order_placed", "order_id": "ORDER-1"},
+                  {"id": "5", "event_key": "order_placed", "event_name": "order_placed", "order_id": "someone-else"}]
+        with patch.object(core, "CON", self.con):
+            S.tag_events("buyer", events, raw)
+        got = [[(p["product_id"], p["price"], p["price_source"]) for p in e.get("products", [])] for e in events]
+        self.assertEqual(got, [[(A, None, None)], [(B, 210, "add to cart")], [], [(A, 480, "order")], []])
+
+    def test_prices_at_an_event_and_lowest_ever(self):
+        with patch.object(core, "CON", self.con):
+            d = S.price_of_product(A, at="2026-12-01T10:01:00", price=500, price_source="add to cart")
+        self.assertEqual((d["then"]["price"], d["then"]["shops"]["nykaa"], d["then"]["shops"]["tira"], d["then"]["cheapest_site"]), (500, 450, None, "nykaa"))
+        self.assertEqual((d["row"]["lowest"]["price"], d["row"]["lowest"]["on"]), (450, ["nykaa"]))  # the 100 at Tira is from a page that is not matched
+
+    def test_session_list_products(self):
+        with patch.object(core, "CON", self.con):
+            got = S.session_products(["swap", "buyer", "looker", "empty"])
+        self.assertEqual([(p["product_id"], p["did"], p["price"]) for p in got["swap"]], [(A, "Added to cart", 500), (B, "Added to cart", 200)])
+        self.assertEqual([(p["product_id"], p["did"]) for p in got["looker"]], [(A, "Viewed")])
+        self.assertEqual(got["buyer"][0]["did"], "Added to cart")  # this order has no order_placed event: the add is the furthest event
+        self.assertNotIn("empty", got)
+
+    def test_event_rows_get_their_products(self):
+        rows = [{"id": "2", "session_id": "left", "event_key": "add_to_cart", "event_name": "add_to_cart", "path": None, "product_name": None},
+                {"id": "x", "session_id": "buyer", "event_key": "order_placed", "event_name": "order_placed", "order_id": "order-1"},
+                {"id": "3", "session_id": "empty", "event_key": "checkout_view", "event_name": "page_viewed_checkout"}]
+        with patch.object(core, "CON", self.con):
+            S.tag_event_rows(rows, {"2": {"x": json.dumps({"items": [{"item_id": A, "price": 500}]})}})
+        self.assertEqual([[p["product_id"] for p in r.get("products", [])] for r in rows], [[A], [A], []])
 
     def test_band_edges(self):
         self.assertEqual([S.band_of(g) for g in (-0.02, -0.01, 0.01, 0.05, 0.15, 0.16, None)], ["cheaper", "same", "same", "up5", "up15", "over15", None])

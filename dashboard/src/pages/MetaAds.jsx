@@ -321,7 +321,7 @@ function SpendView() {
   const [metric, setMetric] = useState('m_spend')
   const s = useApi('/meta/overview')
   const [tick, setTick] = useState(0)
-  const [active, setActive] = usePersisted('meta.active', false)
+  const [active, setActive] = usePersisted('meta.activeOnly', true)
   return (
     <>
       <Status onSynced={() => setTick(tick + 1)} key={tick} />

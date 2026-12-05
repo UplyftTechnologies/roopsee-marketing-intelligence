@@ -130,9 +130,12 @@ The **Price intelligence** tab compares every product in the product sheet (`mas
 out of stock, price changes and history. **Refresh all prices** (on the tab) reads the latest prices; from a terminal:
 `.venv/Scripts/python -m mi.cli prices [nykaa|tira|purplle]` (stop the dashboard first, DuckDB has one writer).
 
-- **Price vs shoppers** (tab): prices with views, add to carts, checkout and orders by day (one combined chart, or separate graphs), who left checkout and at what price,
+- **Price vs shoppers** (tab): prices with views, add to carts, checkout and orders by day (separate graphs by default, or one combined chart; products and visit lists can be searched), who left checkout and at what price,
   who saw a higher price than today's (win-back), and cart rate by price gap. Checkout events carry no product list, so carts are worked
   out from the adds: the rules are at the top of `mi/price_shoppers.py`, checked by `tests/test_price_shoppers.py`.
+- **Lowest ever / Lowest on** (comparison columns): the lowest price ever recorded among us and the matched shop pages, and who asked it.
+- **From a session:** product view, add to cart, wishlist and order events have **Compare prices**, a read-only pop-up with the prices
+  at that moment and now. The Sessions list and **Events → Event rows** have the same button in their **Prices** column.
 - **One product:** the refresh button in a row of the comparison (or in the product's history pop-up) reads only that product and shows
   the result for each shop. It searches again where there is no confirmed match, uses the stored site product lists however old, and does not
   wait after a refusal. It takes the same lock as a full refresh, so only one runs at a time, and it never counts as the last full refresh.

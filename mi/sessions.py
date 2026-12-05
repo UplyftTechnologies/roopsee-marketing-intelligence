@@ -116,6 +116,10 @@ def sessions(date_from: str | None = None, date_to: str | None = None, include_e
         s.city, s.region, s.country, s.device, s.platform, s.is_app, s.user_id, u.name, {EMAIL} AS email, s.phone10, s.pincode, s.ip, s.visitor_key, s.key_events, CASE WHEN {FLAG_ORDER} THEN 5 ELSE s.stage END AS stage,
         s.is_excluded, s.excl_reason, sa.ad_id, ae.name AS ad_name, sa.adset_id, sa.ad_match, sa.ad_raw, coalesce(jy.chat_opened, false) AS roop_opened, coalesce(jy.chat_asked, false) AS roop_asked, coalesce(o.n_orders, 0) AS order_count, o.order_value, o.other_value AS order_other_value, o.statuses AS order_statuses
         {SESS_FROM} WHERE {w} ORDER BY {order} {d} NULLS LAST, s.started_at DESC, s.session_id LIMIT ? OFFSET ?""", [*a, max(1, min(int(limit), 5000)), max(0, offset)])
+    from .price_shoppers import session_products  # the products each visit touched (the Prices column)
+    touched = session_products([r["session_id"] for r in rows])
+    for r in rows:
+        r["products"] = touched.get(r["session_id"], [])
     if not spec:
         return {"total": total, "rows": rows}
     why = pain_filter.what_went_wrong(spec, [r["session_id"] for r in rows])
@@ -217,10 +221,12 @@ def session_detail(session_id: str):
     if not rows:
         raise HTTPException(404, "session not found")
     s = rows[0]
-    events = q("""SELECT id, timezone('Asia/Kolkata', ts) AS at, event_name, event_key, page_type, path, product_name, brand, amount, search_term, city_n, ip
+    events = q("""SELECT id, timezone('Asia/Kolkata', ts) AS at, event_name, event_key, page_type, path, product_name, brand, amount, search_term, city_n, ip, order_id
                   FROM events_clean WHERE session_id = ? AND NOT is_dup ORDER BY ts, id LIMIT 3000""", [session_id])
     hidden = one("SELECT count(*) FILTER (WHERE is_dup) AS n FROM events_clean WHERE session_id = ?", [session_id])["n"]
     raw = {r["id"]: r for r in q("SELECT *, extra_data::VARCHAR AS x FROM raw_event_log WHERE id IN (SELECT id FROM events_clean WHERE session_id = ? AND NOT is_dup)", [session_id])}
+    from .price_shoppers import tag_events  # the products behind views, carts, wishlist and orders (the price pop-up)
+    tag_events(session_id, events, raw)
     for e in events:
         r = raw.pop(e.pop("id"), None)
         e["details"] = _event_details(r["value"], r["x"], e.get("event_key") in ("add_to_cart", "view_cart", "checkout_view", "pay_started", "order_placed")) if r else []

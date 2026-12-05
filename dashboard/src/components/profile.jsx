@@ -1,9 +1,10 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { KEY_LABEL, dt, tod } from '../api'
 import { Badge, Card, Table } from '../ui'
 import { useQuickExclude } from '../shared'
 import Icon from './Icon'
 import Popover from './Popover'
+import EventPrices from './EventPrices'
 
 export const pretty = (p) => { try { return decodeURIComponent(p || '') } catch { return p || '' } }
 const label = (e) => (e.event_key ? KEY_LABEL[e.event_key] || e.event_key : e.event_name.replace(/_/g, ' '))
@@ -119,6 +120,8 @@ export function SessionEventsTable({ events, query, onQuery }) {
   const [own, setOwn] = useState('')
   const [open, setOpen] = useState({})  // row number -> 'details' | 'raw'
   const [rawTarget, setRawTarget] = useState(null)
+  const [compare, setCompare] = useState(null)  // the product and moment whose price comparison is open
+  const closeCompare = useCallback(() => setCompare(null), [])
   const rawPanel = useRef(null)
   const q = query ?? own
   const setQ = onQuery ?? setOwn
@@ -165,7 +168,7 @@ export function SessionEventsTable({ events, query, onQuery }) {
         {(words.length > 0 || cat !== 'all') && <button type="button" className="btn small" onClick={() => { setQ(''); setCat('all') }}>Clear</button>}
       </div>
       <Table scroll rows={rows} empty="No event matches." rowClass={(r) => (r.e.event_key ? 'key-row' : '')}
-        expanded={(r) => (open[r.n] === 'raw' ? <RawData e={r.e} panelRef={r.n === rawTarget ? rawPanel : null} /> : open[r.n] === 'details' ? <div className="ev-panel"><Pairs rows={pairs(r.e)} /></div> : null)} cols={[
+        expanded={(r) => (open[r.n] === 'prices' && r.e.products ? <div className="ev-panel"><div className="muted" style={{ marginBottom: 6 }}>Compare the price of:</div>{r.e.products.map((p) => <div key={p.product_id}><button type="button" className="row-btn" onClick={() => setCompare({ ...p, at: r.e.at })}>{p.name}</button></div>)}</div> : open[r.n] === 'raw' ? <RawData e={r.e} panelRef={r.n === rawTarget ? rawPanel : null} /> : open[r.n] === 'details' ? <div className="ev-panel"><Pairs rows={pairs(r.e)} /></div> : null)} cols={[
         { label: '#', cls: 'muted', render: (r) => r.n },
         { label: 'Time', cls: 'nw', render: (r) => tod(r.e.at) },
         { label: 'Gap', cls: 'nw muted', render: (r) => gapText(r.gap) },
@@ -176,16 +179,20 @@ export function SessionEventsTable({ events, query, onQuery }) {
         { label: 'Detail', cls: 'nw', render: (r) => {
           const ps = pairs(r.e)
           const raw = r.e.raw || (r.e.details || []).length > 0
-          if (!ps.length && !raw) return <span className="muted">–</span>
+          const products = r.e.products || []
+          if (!ps.length && !raw && !products.length) return <span className="muted">–</span>
           return (
             <span className="row-btns">
               {ps.length > 0 && button(r.n, 'details', 'Details')}
               {raw && button(r.n, 'raw', 'Raw data')}
+              {products.length === 1 && <button type="button" className="row-btn no-copy" onClick={() => setCompare({ ...products[0], at: r.e.at })} title={`Compare prices of ${products[0].name}`}>Compare prices</button>}
+              {products.length > 1 && button(r.n, 'prices', `Compare prices (${products.length})`)}
               <span hidden>{ps.map((p) => `${p.k}: ${p.v}`).join('; ')}</span>
             </span>
           )
         } },
       ]} />
+      {compare && <EventPrices target={compare} onClose={closeCompare} />}
     </div>
   )
 }

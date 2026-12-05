@@ -71,7 +71,7 @@ export default function MetaMap() {
   const [campaigns, setCampaigns] = usePersisted('metamap.campaigns', [])
   const [adsets, setAdsets] = usePersisted('metamap.adsets', [])
   const [off, setOff] = usePersisted('metamap.off', [])  // ad types switched off in the colour key
-  const [active, setActive] = usePersisted('metamap.active', false)
+  const [active, setActive] = usePersisted('metamap.activeOnly', true)
   const [selected, setSelected] = useState('')
   const s = useApi('/meta/map')
   const m = METRIC[chosen] || METRIC.purchases
@@ -107,8 +107,8 @@ export default function MetaMap() {
         const tile = m.kind === 'count'
           ? (m.one ? <Kpi label={`Cost per ${m.one}`} value={money(whole ? spend / whole : null)} note={`by ${sourceName(m)}`} /> : <Kpi label="Ads with any" value={num(ads.length - without)} note={`${num(without)} with none`} />)
           : <Kpi label={m.kind === 'cost' ? 'Ads with a cost' : 'Ads compared'} value={num(ads.length - without)} note={m.base ? `${num(tooSmall)} left out: under ${num(need)} ${baseName}` : `${num(without)} with nothing to divide by`} />
-        const dirty = campaigns.length || adsets.length || off.length || active || minSpend !== '' || Object.values(minimum).some((v) => v !== '')
-        const reset = () => { setCampaigns([]); setAdsets([]); setOff([]); setActive(false); setMinSpend(''); setMinimum({}) }
+        const dirty = campaigns.length || adsets.length || off.length || !active || minSpend !== '' || Object.values(minimum).some((v) => v !== '')
+        const reset = () => { setCampaigns([]); setAdsets([]); setOff([]); setActive(true); setMinSpend(''); setMinimum({}) }
         return (
           <>
             <Controls metric={m} axisX={x} scale={scale} onMetric={setMetric} onAxis={setAcross} onScale={setScale}

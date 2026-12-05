@@ -186,3 +186,23 @@
   .pi-graph { height: 240px; }
   .modal-back { padding: 8px; }
 }
+
+/* Price vs shoppers: the visit lists. Title and table actions on one line, then search (left) and filters (right) */
+.pi-visits .card-head { align-items: flex-start; }
+.pi-visits-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 0; border-top: 1px solid var(--grid); }
+.pi-visits-bar .search-field { flex: 1 1 240px; max-width: 360px; height: 36px; }
+.pi-visits-count { font-size: 12px; }
+.pi-visits-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-left: auto; }
+.pi-visits-filters label { display: inline-flex; align-items: center; gap: 6px; }
+.pi-visits-filters label > span { color: var(--text-muted); font-size: 12px; white-space: nowrap; }
+.pi-visits-filters select.field { height: 36px; max-width: 100%; }
+.pi-visits-note { margin-bottom: 8px; font-size: 12px; color: var(--text-secondary); }
+.pi-visits-note summary { width: fit-content; cursor: pointer; color: var(--accent); font-weight: 500; }
+.pi-visits-note p { max-width: 760px; margin: 6px 0 0; line-height: 1.5; }
+.pi-visits th, .pi-visits td { vertical-align: middle; }
+@media (max-width: 700px) {
+  .pi-visits-bar .search-field { flex-basis: 100%; max-width: none; }
+  .pi-visits-filters { width: 100%; margin-left: 0; }
+  .pi-visits-filters label { flex: 1 1 100%; justify-content: space-between; }
+  .pi-visits-filters select.field { flex: 1; max-width: 260px; }
+}

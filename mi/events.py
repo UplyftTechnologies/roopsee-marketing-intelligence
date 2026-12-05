@@ -270,6 +270,8 @@ def events_rows(date_from: str | None = None, date_to: str | None = None, includ
         r["score_from"] = None
     missing = [r["session_id"] for r in rows if r["score"] is None and not r["score_note"]]
     borrow(rows, scored_events(missing))
+    from .price_shoppers import tag_event_rows  # the products behind views, carts, wishlist and orders (the Prices column)
+    tag_event_rows(rows, stored)
     return {"total": total, "rows": rows, "cols": fields}
 
 

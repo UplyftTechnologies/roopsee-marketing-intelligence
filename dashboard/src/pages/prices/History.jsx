@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { day, dt, inr, num, pct, useApi } from '../../api'
 import { Chips, Loading, axis, chartTip } from '../../ui'
@@ -8,7 +8,7 @@ import { COLOR, Gap, RefreshButton, SITES, Thumb, age, doubt, outcomeLines, site
 const RANGES = [{ value: '7', label: '7 days' }, { value: '30', label: '30 days' }, { value: 'all', label: 'All' }]
 
 /** One shop now: price, difference, when it was read, and the way to open or fix the match. */
-function ShopCard({ product, site, label, onFix }) {
+function ShopCard({ product, site, label, onFix, readOnly }) {
   const v = product.sites[site]
   const run = useProductRun(product.product_id)
   const priced = v?.state === 'priced'
@@ -34,13 +34,13 @@ function ShopCard({ product, site, label, onFix }) {
       {result && <span className={`pi-sub${result.bad ? ' bad' : ''}`}>Last refresh: {result.text}</span>}
       <div className="pi-shopcard-actions">
         {priced && <a href={v.url} target="_blank" rel="noreferrer noopener">Open page ↗</a>}
-        <button type="button" className="pi-link" onClick={() => onFix({ productId: product.product_id, site, status })}>{v?.state === 'review' ? 'Review match' : priced ? 'Fix match' : 'Add a link'}</button>
+        {!readOnly && <button type="button" className="pi-link" onClick={() => onFix({ productId: product.product_id, site, status })}>{v?.state === 'review' ? 'Review match' : priced ? 'Fix match' : 'Add a link'}</button>}
       </div>
     </div>
   )
 }
 
-function Graph({ data: d, product }) {
+function Graph({ data: d, product, mark }) {
   const [range, setRange] = useState('all')
   const steps = new Map()  // one row of the graph per refresh: our price and each shop's
   const step = (p) => {
@@ -74,6 +74,7 @@ function Graph({ data: d, product }) {
             <YAxis {...axis} width={58} allowDecimals={false} tickFormatter={(v) => `₹${num(v)}`} domain={[Math.max(0, Math.floor((Math.min(...all) - pad) / 10) * 10), Math.ceil((Math.max(...all) + pad) / 10) * 10]} />
             <Tooltip {...chartTip} labelFormatter={(t) => dt(new Date(t).toISOString())} formatter={(v, n) => [inr(v), name(n)]} />
             <Legend formatter={name} />
+            {mark != null && <ReferenceLine x={mark} stroke="var(--accent)" strokeWidth={2} label={{ value: 'this event', position: 'insideTopRight', fontSize: 11, fill: 'var(--text-muted)' }} />}
             {!hasOwn && product.our_price != null && <ReferenceLine y={product.our_price} stroke="var(--text-primary)" strokeDasharray="5 4" label={{ value: 'our price today', position: 'insideTopLeft', fontSize: 11, fill: 'var(--text-muted)' }} />}
             {hasOwn && <Line type="stepAfter" dataKey="ours" stroke="var(--text-primary)" strokeWidth={2.5} strokeDasharray="5 4" dot={few('ours')} connectNulls isAnimationActive={false} />}
             {SITES.map(([k]) => <Line key={k} type="stepAfter" dataKey={k} stroke={COLOR[k]} strokeWidth={2} dot={few(k) ? { r: 3.5 } : false} activeDot={{ r: 5 }} connectNulls isAnimationActive={false} />)}
@@ -89,7 +90,24 @@ function Graph({ data: d, product }) {
 }
 
 /** The pop-up of one product: what each shop asks now, and the graph of every price read. */
-export default function History({ product, rev, onClose, onFix, onShoppers }) {
+/** What was asked at the moment of a session event. */
+function Then({ then }) {
+  const cell = (label, v, sub) => <div className="pi-shopcard"><div className="pi-shopcard-head"><b>{label}</b></div>{v == null ? <span className="pi-sub">unknown</span> : <div className="pi-shopcard-price">{inr(v)}</div>}{sub}</div>
+  return (
+    <>
+      <b>At the time of this event <span className="muted" style={{ fontWeight: 400 }}>· {dt(then.at)}</span></b>
+      <div className="pi-shopcards">
+        {cell('Roopsee, as seen', then.price, then.price ? <><Gap ours={then.price} theirs={then.cheapest_price} gap={then.gap} /><span className="pi-sub">{then.price_source === 'recorded' ? 'recorded at a price refresh' : `from the ${then.price_source}`}{then.cheapest_site ? ` · against ${siteName(then.cheapest_site)}` : ''}</span></> : null)}
+        {SITES.map(([k, label]) => <Fragment key={k}>{cell(label, then.shops[k], k === then.cheapest_site ? <span className="badge good">Cheapest shop then</span> : null)}</Fragment>)}
+      </div>
+      <div className="pi-sub">Only readings up to {then.fresh_hours} hours before the event are used.</div>
+      <b>Now</b>
+    </>
+  )
+}
+
+/** `readOnly` (the pop-up on a session page): no refresh or match changes; `then` adds the moment of the event. */
+export default function History({ product, rev, onClose, onFix, onShoppers, readOnly, then, onOpenPrices }) {
   const s = useApi('/prices/history', { product_id: product.product_id, rev }, { scoped: false })
   const panel = useRef(null)
   useEffect(() => {
@@ -123,19 +141,24 @@ export default function History({ product, rev, onClose, onFix, onShoppers }) {
             <h3>{product.name}</h3>
             <div className="pi-sub">{[product.brand, product.size, product.product_id].filter(Boolean).join(' · ')}</div>
           </div>
-          <button type="button" className="btn small" onClick={() => onShoppers(product.product_id)}>Shopper behaviour</button>
-          <RefreshButton productId={product.product_id} name={product.name} label />
+          {readOnly ? <button type="button" className="btn small" onClick={() => onOpenPrices(product.product_id)}>Open in Price intelligence</button> : (
+            <>
+              <button type="button" className="btn small" onClick={() => onShoppers(product.product_id)}>Shopper behaviour</button>
+              <RefreshButton productId={product.product_id} name={product.name} label />
+            </>
+          )}
           <button type="button" className="pi-iconbtn pi-close" onClick={onClose} aria-label="Close" title="Close"><Icon name="close" size={16} /></button>
         </div>
+        {then && <Then then={then} />}
         <div className="pi-shopcards">
           <div className="pi-shopcard">
             <div className="pi-shopcard-head"><i style={{ background: 'var(--text-primary)' }} /><b>Roopsee</b></div>
             <div className="pi-shopcard-price">{inr(product.our_price)}{product.our_mrp > product.our_price && <span className="pi-sub"><s>{inr(product.our_mrp)}</s> {pct(product.our_discount, 0)} off</span>}</div>
             <span className="pi-sub">{num(product.views)} views · {num(product.orders)} orders in the report dates</span>
           </div>
-          {SITES.map(([k, label]) => <ShopCard key={k} product={product} site={k} label={label} onFix={onFix} />)}
+          {SITES.map(([k, label]) => <ShopCard key={k} product={product} site={k} label={label} onFix={onFix} readOnly={readOnly} />)}
         </div>
-        <Loading state={s}>{(d) => <Graph data={d} product={product} />}</Loading>
+        <Loading state={s}>{(d) => <Graph data={d} product={product} mark={then ? new Date(then.at).getTime() : null} />}</Loading>
       </div>
     </div>
   )
