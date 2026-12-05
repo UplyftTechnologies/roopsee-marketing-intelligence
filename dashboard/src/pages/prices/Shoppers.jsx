@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ReferenceArea, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { Bar, BarChart, CartesianGrid, ComposedChart, Legend, Line, LineChart, ReferenceArea, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { day, dt, inr, num, pct, useApi, useFilters, usePersisted } from '../../api'
-import { Badge, Card, Chips, ExportBtn, Loading, Table, axis, chartTip } from '../../ui'
+import { Badge, Card, Chips, ExportBtn, Legend as Key, Loading, Table, axis, chartTip } from '../../ui'
 import ClarityLink from '../../components/ClarityLink'
 import { COLOR, SITES, gapText, gapTone, siteName } from './common'
 
@@ -11,6 +11,10 @@ const STAGE = { viewed: ['Viewed', ''], added: ['Added to cart', 'warn'], checko
 const CART = { complete: 'Complete', 'may be missing items': 'May be missing items', 'not checked': 'Not checked', 'earlier visit': 'From an earlier visit' }
 const ACTIVITY = [['views', 'Views'], ['carts', 'Add to cart'], ['checkout', 'Reached checkout'], ['left', 'Left at checkout'], ['orders', 'Orders']]
 const NOTE = 'Checkout events carry no product list: the cart is worked out from what was added. “Left” means the visit reached checkout and placed no order. This shows what happened at a price, not why.'
+
+// the combined chart: shop prices keep their colours, shopper activity is told apart by the depth of one grey
+const SHADE = { views: 0.16, carts: 0.34, checkout: 0.56, left: 0.82 }
+const START = ['views', 'carts', 'orders']
 
 const money = (v) => (v == null ? <span className="muted">–</span> : inr(v))
 
@@ -66,7 +70,7 @@ function DayCharts({ days, selected, onDay }) {
               <YAxis {...axis} width={58} allowDecimals={false} domain={[(v) => Math.max(0, Math.floor(v * 0.95)), (v) => Math.ceil(v * 1.05)]} tickFormatter={(v) => `₹${num(v)}`} />
               <Tooltip {...chartTip} labelFormatter={day} formatter={(v, n) => [inr(v), name(n)]} />
               <Legend formatter={name} />
-              <Line type="step" dataKey="ours" stroke="var(--text-primary)" strokeWidth={2} strokeDasharray="5 4" dot={{ r: 3 }} isAnimationActive={false} />
+              <Line type="step" dataKey="ours" stroke="var(--text-primary)" strokeWidth={2} strokeDasharray="5 4" dot={{ r: 3, strokeDasharray: '0' }} isAnimationActive={false} />
               {SITES.map(([k]) => <Line key={k} type="step" dataKey={k} stroke={COLOR[k]} strokeWidth={2} dot={{ r: 3 }} isAnimationActive={false} />)}
             </LineChart>
           </ResponsiveContainer>
@@ -96,10 +100,78 @@ function DayCharts({ days, selected, onDay }) {
   )
 }
 
+const Diamond = ({ cx, cy, value }) => (value ? <path d={`M${cx} ${cy - 6}L${cx + 6} ${cy}L${cx} ${cy + 6}L${cx - 6} ${cy}Z`} fill="var(--text-primary)" stroke="var(--surface-1)" strokeWidth={2} /> : null)
+
+/** Everything about a day, hidden measures included. */
+function DayTip({ active, payload }) {
+  const d = active && payload?.[0]?.payload
+  if (!d) return null
+  const prices = [['ours', 'Roopsee'], ...SITES].filter(([k]) => d[k] != null)
+  return (
+    <div style={{ ...chartTip.contentStyle, padding: '8px 10px', minWidth: 170 }}>
+      <b>{day(d.day)}</b>{d.shop_cheaper ? <span className="muted"> · a shop was cheaper</span> : null}
+      {prices.length ? prices.map(([k, label]) => <div key={k} className="row-between" style={{ gap: 16 }}><span>{label}</span><span>{inr(d[k])}</span></div>) : <div className="muted">No price recorded</div>}
+      <div style={{ borderTop: '1px solid var(--border)', margin: '4px 0' }} />
+      {ACTIVITY.map(([k, label]) => <div key={k} className="row-between" style={{ gap: 16 }}><span>{label}</span><span>{num(d[k])}</span></div>)}
+    </div>
+  )
+}
+
+/** Prices (upper part, left axis) and shopper activity (lower part, right axis) in one chart. */
+function CombinedChart({ days, selected, onDay }) {
+  const [saved, setShown] = usePersisted('prices.shop.measures', START)
+  const shown = new Set(saved)
+  const toggle = (k) => setShown(shown.has(k) ? saved.filter((x) => x !== k) : [...saved, k])
+  const click = (s) => { if (s?.activeLabel) onDay(s.activeLabel === selected ? '' : s.activeLabel) }
+  const prices = days.flatMap((d) => [d.ours, ...SITES.map(([k]) => d[k])]).filter((v) => v != null)
+  const lo = prices.length ? Math.min(...prices) : 0
+  const hi = prices.length ? Math.max(...prices) : 1
+  const span = Math.max(hi - lo, hi * 0.08, 1)
+  const priceRange = [Math.max(0, Math.floor((lo - span * 1.3) / 10) * 10), Math.ceil((hi + span * 0.15) / 10) * 10]  // room below the lines for the bars
+  const most = Math.max(1, ...days.flatMap((d) => [...shown].map((k) => d[k] || 0)))
+  const bar = (k, extra) => shown.has(k) && <Bar key={k} yAxisId="count" dataKey={k} fill="var(--text-primary)" fillOpacity={SHADE[k]} radius={[3, 3, 0, 0]} isAnimationActive={false} {...extra} />
+  const front = ['carts', 'checkout', 'left']
+  const swatch = (k) => (k === 'orders'
+    ? <i aria-hidden="true" style={{ display: 'inline-block', width: 8, height: 8, marginRight: 6, background: 'var(--text-primary)', transform: 'rotate(45deg)' }} />
+    : <i aria-hidden="true" style={{ display: 'inline-block', width: 10, height: 10, marginRight: 6, borderRadius: 2, background: 'var(--text-primary)', opacity: SHADE[k] }} />)
+  return (
+    <>
+      <div className="chip-row" role="group" aria-label="Measures shown" style={{ marginBottom: 8 }}>
+        <span className="muted" style={{ fontSize: 12 }}>Show</span>
+        {ACTIVITY.map(([k, label]) => <button type="button" key={k} className={`chip ${shown.has(k) ? 'on' : ''}`} aria-pressed={shown.has(k)} onClick={() => toggle(k)}>{swatch(k)}{label}</button>)}
+      </div>
+      <Key items={[['Roopsee (dashed)', 'var(--text-primary)'], ...SITES.map(([k, label]) => [label, COLOR[k]])]} />
+      <div className="row-between muted" style={{ fontSize: 11.5, marginTop: 6 }}><span>Price (₹)</span><span>Visits / orders</span></div>
+      <div style={{ height: 420, cursor: 'pointer' }}>
+        <ResponsiveContainer>
+          <ComposedChart data={days} onClick={click} barGap={1} margin={{ left: 0, right: 0, top: 8, bottom: 0 }}>
+            <CartesianGrid yAxisId="price" stroke="var(--grid)" vertical={false} />
+            {days.filter((d) => d.shop_cheaper).map((d) => <ReferenceArea key={d.day} yAxisId="price" x1={d.day} x2={d.day} fill="var(--critical)" fillOpacity={0.08} ifOverflow="visible" />)}
+            {selected && <ReferenceArea yAxisId="price" x1={selected} x2={selected} fill="var(--accent)" fillOpacity={0.18} />}
+            <XAxis dataKey="day" scale="band" tickFormatter={day} {...axis} minTickGap={32} />
+            <XAxis xAxisId="behind" dataKey="day" hide />
+            <YAxis yAxisId="price" {...axis} width={58} allowDecimals={false} domain={priceRange} allowDataOverflow tickFormatter={(v) => `₹${num(v)}`} />
+            <YAxis yAxisId="count" orientation="right" {...axis} width={42} allowDecimals={false} domain={[0, most * 2]} />
+            <Tooltip content={<DayTip />} cursor={{ fill: 'var(--surface-2)', opacity: 0.5 }} />
+            {bar('views', { xAxisId: 'behind', maxBarSize: 30 })}
+            {front.map((k) => bar(k, { maxBarSize: 8 }))}
+            <Line yAxisId="price" type="step" dataKey="ours" stroke="var(--text-primary)" strokeWidth={2} strokeDasharray="5 4" dot={{ r: 3, strokeDasharray: '0' }} isAnimationActive={false} />
+            {SITES.map(([k]) => <Line key={k} yAxisId="price" type="step" dataKey={k} stroke={COLOR[k]} strokeWidth={2} dot={{ r: 3 }} isAnimationActive={false} />)}
+            {shown.has('orders') && <Line yAxisId="count" dataKey={(d) => d.orders || null} name="orders" stroke="none" dot={<Diamond />} activeDot={false} isAnimationActive={false} />}
+          </ComposedChart>
+        </ResponsiveContainer>
+      </div>
+      {!prices.length && <div className="muted" style={{ fontSize: 12 }}>No price was recorded for this product in these dates.</div>}
+      <div className="muted" style={{ fontSize: 12 }}>Prices and counts use different scales: where a line crosses a bar means nothing.</div>
+    </>
+  )
+}
+
 function Product({ id, rev }) {
   const s = useApi('/prices/shoppers/product', { product_id: id, rev })
   const [selected, setSelected] = useState('')
   const [stage, setStage] = useState('acted')
+  const [layout, setLayout] = usePersisted('prices.shop.layout', 'combined')
   const f = useFilters()
   useEffect(() => setSelected(''), [id, f.from, f.to])
   return (
@@ -108,13 +180,17 @@ function Product({ id, rev }) {
         if (!d.totals || d.product.product_id !== id) return <div className="skeleton" style={{ height: 320 }} />
         const rows = d.visits.filter((r) => (!selected || r.day === selected)
           && (stage === 'all' || (stage === 'acted' ? r.added || r.checkout : stage === 'left' ? r.stage === 'left' : stage === 'checkout' ? r.checkout : r.added)))
+        const pick = (x) => { setSelected(x); if (x) setStage('all') }
         return (
           <>
             <div className="scorecards">
               {ACTIVITY.map(([k, label]) => <div key={k} className="sc static"><span className="sc-label">{label}</span><span className="sc-value">{num(d.totals[k])}</span><span className="sc-note">{k === 'orders' ? 'valid orders' : 'visits'}</span></div>)}
             </div>
-            <Card title="Prices and shoppers by day" sub="Red shading: a shop was more than 1% cheaper than us that day. Click a day to list its visits.">
-              {d.days.length ? <DayCharts days={d.days} selected={selected} onDay={(x) => { setSelected(x); if (x) setStage('all') }} /> : <div className="empty">Nothing recorded for this product in these dates.</div>}
+            <Card title="Prices and shoppers by day" sub="Red shading: a shop was more than 1% cheaper than us that day. Click a day to list its visits."
+              right={<Chips value={layout} onChange={setLayout} options={[{ value: 'combined', label: 'Combined chart' }, { value: 'separate', label: 'Separate graphs' }]} />}>
+              {!d.days.length ? <div className="empty">Nothing recorded for this product in these dates.</div>
+                : layout === 'separate' ? <DayCharts days={d.days} selected={selected} onDay={pick} />
+                  : <CombinedChart days={d.days} selected={selected} onDay={pick} />}
             </Card>
             <Visits rows={rows} name="product-visits" title={`${num(rows.length)} ${rows.length === 1 ? 'visit' : 'visits'}${selected ? ` on ${day(selected)}` : ''}`} sub={`Click a row for the full session. ${NOTE}`}
               empty="No visit matches. Try “All, with views only” or another day."
