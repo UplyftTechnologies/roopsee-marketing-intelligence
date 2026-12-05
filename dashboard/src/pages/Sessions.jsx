@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { dt, dur, inr, num, useApi, useFilters, usePageOffset, usePersisted } from '../api'
+import { CLARITY_KEEP_DAYS, clarityExpired, clarityUrl } from '../clarity'
 import { Badge, Card, Chips, ExportBtn, Loading, Pager, Search, Table, nextSort } from '../ui'
 import { STAGE, STAGE_TONE } from '../shared'
 import BulkExclude from '../components/BulkExclude'
@@ -33,7 +34,17 @@ function OrderValue({ r }) {
   return <span className="muted">–</span>
 }
 
-const AD_MATCH = { id: 'Exact ad id', name: 'Matched by name', probable: 'Probable (name shared by several ads)', unmatched: 'No ad matches', none: 'No ad in the link' }
+function ClarityLink({ r }) {
+  const icon = <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true" style={{ display: 'block' }}><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M10 9l5 3-5 3z" /></svg>
+  if (clarityExpired(r.started_at)) return <span className="muted" style={{ display: 'inline-block', opacity: 0.4 }} title={`Older than ${CLARITY_KEEP_DAYS} days: Clarity has usually deleted the recording`} aria-label="No Clarity recording: session too old">{icon}</span>
+  return <a className="btn small" style={{ display: 'inline-block' }} href={clarityUrl(r.session_id)} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}
+    title="Open this session's recording in Microsoft Clarity (new tab)" aria-label="Open Clarity recording">{icon}</a>
+}
+
+// the key the browser keeps this table's column choices under (it was built from the column names before the Clarity column was added)
+const COLS_ID = 'Started|Who|Journey|Stage|Order value|Channel|Ad|Place · device|Pincode|Events|Time|Phone|Source / medium|Campaign|Ad id|Ad set id|Landing page|Page views|Region · country|Platform|IP address|Visitor id|Session id'.slice(0, 160)
+
+const AD_MATCH = {id: 'Exact ad id', name: 'Matched by name', probable: 'Probable (name shared by several ads)', unmatched: 'No ad matches', none: 'No ad in the link' }
 
 export default function Sessions() {
   const f = useFilters()
@@ -194,10 +205,11 @@ export default function Sessions() {
                 { label: 'browser', kind: 'visitor_id', get: (r) => r.visitor_key }, { label: 'user account', kind: 'user_id', get: (r) => r.user_id },
                 { label: 'phone number', kind: 'phone', get: (r) => r.phone10 }, { label: 'IP address', kind: 'ip', get: (r) => r.ip }, { label: 'session', kind: 'session_id', get: (r) => r.session_id },
               ]} />
-              <Table key={pain ? 'pain' : 'all'} id={pain ? 'sessions-pain' : undefined} scroll selectable selected={sel} onToggle={toggle} onToggleAll={toggleAll} rowId={(r) => r.session_id}
+              <Table key={pain ? 'pain' : 'all'} id={pain ? 'sessions-pain' : COLS_ID} scroll selectable selected={sel} onToggle={toggle} onToggleAll={toggleAll} rowId={(r) => r.session_id}
                 sort={sort} onSort={(k) => setSort(nextSort(sort, k, TEXT_SORTS))}
                 onRow={(r) => f.go('session', { key: r.session_id })} rowClass={(r) => (r.is_excluded ? 'excluded' : '')} cols={[
                   { label: 'Started', cls: 'nw', sortBy: 'started_at', render: (r) => <>{dt(r.started_at)}{r.is_excluded && <div><Badge tone="bad">excluded</Badge></div>}</> },
+                  { label: 'Clarity', cls: 'nw', render: (r) => <ClarityLink r={r} /> },
                   { label: 'Who', cls: 'nw', sortBy: 'name', render: (r) => (
                     <div style={{ maxWidth: 200 }}>
                       {r.name || (r.phone10 ? <span className="mono">{r.phone10}</span> : <span className="muted" title="Never logged in on this browser">Guest</span>)}
