@@ -7,6 +7,7 @@ import Comparison from './prices/Comparison'
 import History from './prices/History'
 import Log from './prices/Log'
 import Review from './prices/Review'
+import Shoppers from './prices/Shoppers'
 import StatusBar from './prices/StatusBar'
 import { OneCtx, SITES, outcomeLines } from './prices/common'
 import './Prices.css'
@@ -46,6 +47,7 @@ export default function Prices() {
   const [reviewTarget, setReviewTarget] = useState(null)
   const [histId, setHistId] = useState(null)
   const closeHist = useCallback(() => setHistId(null), [])
+  const [shopId, setShopId] = usePersisted('prices.shop.product', '')
   const [stRev, setStRev] = useState(0)   // the run's progress
   const [rev, setRev] = useState(0)       // the numbers (comparison, analysis, log)
   const st = useApi('/prices/status', { rev: stRev + rev }, { scoped: false })
@@ -113,7 +115,8 @@ export default function Prices() {
     setTab('compare')
   }
   const review = st.data ? SITES.reduce((n, [k]) => n + (st.data.sites[k]?.review || 0), 0) : 0
-  const tabs = [['compare', 'Comparison'], ['analysis', 'Analysis'], ['review', 'Review matches', review], ['log', 'Refresh log']]
+  const showShoppers = (id) => { setHistId(null); setShopId(id); sessionStorage.setItem('mi:prices.shop.view', JSON.stringify('graph')); setReviewTarget(null); setTab('shoppers') }
+  const tabs = [['compare', 'Comparison'], ['analysis', 'Analysis'], ['shoppers', 'Price vs shoppers'], ['review', 'Review matches', review], ['log', 'Refresh log']]
   const hist = histId && products.get(histId)  // looked up each time, so the pop-up shows refreshed prices
   return (
     <OneCtx.Provider value={{ job, starting, refresh: refreshOne, disabled: !st.data || st.data.needs_pull || running || !!starting || waiting != null }}>
@@ -129,7 +132,8 @@ export default function Prices() {
       {tab === 'analysis' && <Analysis rev={rev} onOpen={setHistId} onPosition={showPosition} />}
       {tab === 'review' && <Review key={reviewTarget?.at || 'review'} target={reviewTarget} shared={shared} products={products} onChange={() => setRev((x) => x + 1)} />}
       {tab === 'log' && <Log rev={rev} />}
-      {hist && <History product={hist} rev={rev} onClose={closeHist} onFix={openReview} />}
+      {tab === 'shoppers' && <Shoppers rev={rev} productId={shopId} setProductId={setShopId} />}
+      {hist && <History product={hist} rev={rev} onClose={closeHist} onFix={openReview} onShoppers={showShoppers} />}
       {toast && <Toast toast={toast} onClose={closeToast} onOpen={(id) => { setToast(null); setHistId(id) }} />}
     </OneCtx.Provider>
   )

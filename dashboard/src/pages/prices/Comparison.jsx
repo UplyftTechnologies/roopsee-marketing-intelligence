@@ -14,7 +14,7 @@ const CARDS = 30  // product cards drawn at a time on a phone
 
 const exportFields = [['Product id', 'product_id'], ['Product', 'name'], ['Brand', 'brand'], ['Size', 'size'], ['Our price', 'our_price'], ['Our MRP', 'our_mrp'],
   ...SITES.flatMap(([k, l]) => [[`${l} price`, (r) => r.sites[k]?.price ?? ''], [`${l} MRP`, (r) => r.sites[k]?.mrp ?? ''], [`${l} status`, (r) => STATE_TEXT[r.sites[k]?.state] || ''], [`${l} link`, (r) => r.sites[k]?.url ?? '']]),
-  ['Cheapest site', 'cheapest_site'], ['Cheapest price', 'cheapest_price'], ['Our gap', 'gap'], ['Views', 'views'], ['Orders', 'orders'], ['Revenue', 'revenue']]
+  ['Cheapest site', 'cheapest_site'], ['Cheapest price', 'cheapest_price'], ['Our gap', 'gap'], ['Views', 'views'], ['Add to cart', 'carts'], ['Orders', 'orders'], ['Revenue', 'revenue']]
 
 function ProductCards({ rows, resetKey, onOpen, onReview }) {
   const [count, setCount] = useState(CARDS)
@@ -78,6 +78,7 @@ export default function Comparison({ rows, filters, onOpen, onReview }) {
     ) },
     { label: 'Cheapest', cls: 'nw', hidden: true, sortBy: 'cheapest_price', render: (r) => (r.cheapest_site ? <span>{inr(r.cheapest_price)} <span className="muted">{siteName(r.cheapest_site)}</span></span> : <span className="muted">–</span>) },
     { label: 'Views', num: true, sortBy: 'views', render: (r) => num(r.views) },
+    { label: 'Add to cart', num: true, sortBy: 'carts', render: (r) => num(r.carts) },
     { label: 'Orders', num: true, sortBy: 'orders', render: (r) => num(r.orders) },
     { label: 'Revenue', num: true, hidden: true, sortBy: 'revenue', render: (r) => inr(r.revenue) },
     { label: 'Category', hidden: true, sortBy: 'category', render: (r) => [r.category, r.type].filter(Boolean).join(' · ') || '–' },

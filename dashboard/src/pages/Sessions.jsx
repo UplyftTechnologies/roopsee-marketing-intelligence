@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { dt, dur, inr, num, useApi, useFilters, usePageOffset, usePersisted } from '../api'
-import { CLARITY_KEEP_DAYS, clarityExpired, clarityUrl } from '../clarity'
+import ClarityLink from '../components/ClarityLink'
 import { Badge, Card, Chips, ExportBtn, Loading, Pager, Search, Table, nextSort } from '../ui'
 import { STAGE, STAGE_TONE } from '../shared'
 import BulkExclude from '../components/BulkExclude'
@@ -32,13 +32,6 @@ function OrderValue({ r }) {
   if (r.order_value) return <span title={r.order_statuses}><b>{inr(r.order_value)}</b>{r.order_count > 1 ? <span className="muted"> ×{r.order_count}</span> : null}</span>
   if (r.order_other_value) return <span className="muted" title={`${r.order_statuses}: not counted as a sale`}>{inr(r.order_other_value)} <small>({(r.order_statuses || '').split(',')[0].replace('payment_', '')})</small></span>
   return <span className="muted">–</span>
-}
-
-function ClarityLink({ r }) {
-  const icon = <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true" style={{ display: 'block' }}><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M10 9l5 3-5 3z" /></svg>
-  if (clarityExpired(r.started_at)) return <span className="muted" style={{ display: 'inline-block', opacity: 0.4 }} title={`Older than ${CLARITY_KEEP_DAYS} days: Clarity has usually deleted the recording`} aria-label="No Clarity recording: session too old">{icon}</span>
-  return <a className="btn small" style={{ display: 'inline-block' }} href={clarityUrl(r.session_id)} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}
-    title="Open this session's recording in Microsoft Clarity (new tab)" aria-label="Open Clarity recording">{icon}</a>
 }
 
 // the key the browser keeps this table's column choices under (it was built from the column names before the Clarity column was added)
@@ -209,7 +202,7 @@ export default function Sessions() {
                 sort={sort} onSort={(k) => setSort(nextSort(sort, k, TEXT_SORTS))}
                 onRow={(r) => f.go('session', { key: r.session_id })} rowClass={(r) => (r.is_excluded ? 'excluded' : '')} cols={[
                   { label: 'Started', cls: 'nw', sortBy: 'started_at', render: (r) => <>{dt(r.started_at)}{r.is_excluded && <div><Badge tone="bad">excluded</Badge></div>}</> },
-                  { label: 'Clarity', cls: 'nw', render: (r) => <ClarityLink r={r} /> },
+                  { label: 'Clarity', cls: 'nw', render: (r) => <ClarityLink r={r} from={f.from} to={f.to} /> },
                   { label: 'Who', cls: 'nw', sortBy: 'name', render: (r) => (
                     <div style={{ maxWidth: 200 }}>
                       {r.name || (r.phone10 ? <span className="mono">{r.phone10}</span> : <span className="muted" title="Never logged in on this browser">Guest</span>)}

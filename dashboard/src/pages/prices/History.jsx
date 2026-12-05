@@ -89,7 +89,7 @@ function Graph({ data: d, product }) {
 }
 
 /** The pop-up of one product: what each shop asks now, and the graph of every price read. */
-export default function History({ product, rev, onClose, onFix }) {
+export default function History({ product, rev, onClose, onFix, onShoppers }) {
   const s = useApi('/prices/history', { product_id: product.product_id, rev }, { scoped: false })
   const panel = useRef(null)
   useEffect(() => {
@@ -123,6 +123,7 @@ export default function History({ product, rev, onClose, onFix }) {
             <h3>{product.name}</h3>
             <div className="pi-sub">{[product.brand, product.size, product.product_id].filter(Boolean).join(' · ')}</div>
           </div>
+          <button type="button" className="btn small" onClick={() => onShoppers(product.product_id)}>Shopper behaviour</button>
           <RefreshButton productId={product.product_id} name={product.name} label />
           <button type="button" className="pi-iconbtn pi-close" onClick={onClose} aria-label="Close" title="Close"><Icon name="close" size={16} /></button>
         </div>

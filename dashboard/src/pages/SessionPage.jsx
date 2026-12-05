@@ -4,6 +4,7 @@ import { Badge, Card, Table } from '../ui'
 import { STAGE, STAGE_TONE } from '../shared'
 import { AddressCard, CopyBtn, ExcludeMenu, Facts, Journey, SessionEventsTable, pretty } from '../components/profile'
 import Icon from '../components/Icon'
+import ClarityLink from '../components/ClarityLink'
 
 export default function SessionPage() {
   const f = useFilters()
@@ -24,7 +25,7 @@ export default function SessionPage() {
         <button type="button" className="pill-btn" onClick={f.back}><Icon name="left" size={16} />{f.backLabel}</button>
         <div style={{ minWidth: 0, flex: 1 }}>
           <h2 style={{ fontSize: 20 }}>{dt(x.started_at)} <span className="muted" style={{ fontSize: 14, fontWeight: 400 }}>· {dur(x.duration_s)}</span></h2>
-          <div className="muted mono" style={{ fontSize: 12 }}>{x.session_id} <CopyBtn text={x.session_id} title="Copy session id" /></div>
+          <div className="muted mono" style={{ fontSize: 12 }}>{x.session_id} <CopyBtn text={x.session_id} title="Copy session id" /> <ClarityLink r={x} from={f.from} to={f.to} /></div>
           <div className="chip-row" style={{ marginTop: 6 }}>
             <Badge tone={STAGE_TONE[x.stage]}>{STAGE[x.stage]}</Badge>
             <Badge>{x.channel}</Badge>
