@@ -9,7 +9,7 @@ import Log from './prices/Log'
 import Review from './prices/Review'
 import Shoppers from './prices/Shoppers'
 import StatusBar from './prices/StatusBar'
-import { OneCtx, SITES, outcomeLines } from './prices/common'
+import { ALL_OFFERS, OneCtx, SITES, outcomeLines } from './prices/common'
 import './Prices.css'
 
 /** Price intelligence: our catalogue against the live regular prices on Nykaa, Tira and Purplle. Backend: mi/prices.py, mi/price_sites.py
@@ -43,6 +43,7 @@ export default function Prices() {
   const [active, setActive] = usePersisted('prices.active', false)
   const [check, setCheck] = usePersisted('prices.check', false)
   const [sort, setSort] = usePersisted('prices.sort', 'name')
+  const [offers, setOffers] = usePersisted('prices.offers', ALL_OFFERS)  // Roopsee discounts counted in our price: all on by default
   const filters = { search, setSearch, brand, setBrand, pos, setPos, active, setActive, check, setCheck, sort, setSort }
   const [reviewTarget, setReviewTarget] = useState(null)
   const [histId, setHistId] = useState(null)
@@ -128,12 +129,12 @@ export default function Prices() {
           </button>
         ))}
       </nav>
-      {tab === 'compare' && <Loading state={cmp}>{(d) => <Comparison rows={d.rows} filters={filters} onOpen={setHistId} onReview={openReview} />}</Loading>}
+      {tab === 'compare' && <Loading state={cmp}>{(d) => <Comparison rows={d.rows} rules={d.offer_rules} offers={offers} setOffers={setOffers} filters={filters} onOpen={setHistId} onReview={openReview} />}</Loading>}
       {tab === 'analysis' && <Analysis rev={rev} onOpen={setHistId} onPosition={showPosition} />}
       {tab === 'review' && <Review key={reviewTarget?.at || 'review'} target={reviewTarget} shared={shared} products={products} onChange={() => setRev((x) => x + 1)} />}
       {tab === 'log' && <Log rev={rev} />}
       {tab === 'shoppers' && <Shoppers rev={rev} productId={shopId} setProductId={setShopId} />}
-      {hist && <History product={hist} rev={rev} onClose={closeHist} onFix={openReview} onShoppers={showShoppers} />}
+      {hist && <History product={hist} rules={cmp.data?.offer_rules} offers={offers} rev={rev} onClose={closeHist} onFix={openReview} onShoppers={showShoppers} />}
       {toast && <Toast toast={toast} onClose={closeToast} onOpen={(id) => { setToast(null); setHistId(id) }} />}
     </OneCtx.Provider>
   )

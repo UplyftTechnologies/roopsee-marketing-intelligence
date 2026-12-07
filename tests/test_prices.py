@@ -393,3 +393,10 @@ class OneProduct(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CompareOfferRules(unittest.TestCase):
+    def test_compare_sends_the_discount_rules(self):
+        with mock.patch.object(R, "_rows", return_value=[]):
+            rules = R.prices_compare()["offer_rules"]
+        self.assertEqual(rules, {"new15_percent": 15, "new15_min_subtotal": 299, "app_percent": 10, "online_percent": 5})

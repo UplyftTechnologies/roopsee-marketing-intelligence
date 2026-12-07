@@ -3,7 +3,7 @@ import { CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContai
 import { day, dt, inr, num, pct, useApi } from '../../api'
 import { Chips, Loading, axis, chartTip } from '../../ui'
 import Icon from '../../components/Icon'
-import { COLOR, rowPrices, toneClass, toneText, Gap, RefreshButton, SITES, Thumb, age, doubt, outcomeLines, siteName, useProductRun } from './common'
+import { COLOR, OfferChecks, offerPrice, withOffers, rowPrices, toneClass, toneText, Gap, RefreshButton, SITES, Thumb, age, doubt, outcomeLines, siteName, useProductRun } from './common'
 
 const RANGES = [{ value: '7', label: '7 days' }, { value: '30', label: '30 days' }, { value: 'all', label: 'All' }]
 
@@ -40,7 +40,7 @@ function ShopCard({ product, site, label, onFix, readOnly }) {
   )
 }
 
-function Graph({ data: d, product, mark }) {
+function Graph({ data: d, product, mark, offers, rules }) {
   const [range, setRange] = useState('all')
   const steps = new Map()  // one row of the graph per refresh: our price and each shop's
   const step = (p) => {
@@ -49,7 +49,7 @@ function Graph({ data: d, product, mark }) {
     return steps.get(key)
   }
   for (const p of d.points) step(p)[p.site] = p.price
-  for (const p of d.own || []) step(p).ours = p.price
+  for (const p of d.own || []) step(p).ours = offerPrice(p.price, offers, rules)
   const every = [...steps.values()].sort((a, b) => a.t - b.t)
   if (!every.length) return <div className="empty">No price has been read for this product yet. Press <b>Refresh</b> above.</div>
   const from = range === 'all' ? 0 : every[every.length - 1].t - Number(range) * 864e5
@@ -113,8 +113,11 @@ function Then({ then }) {
 }
 
 /** `readOnly` (the pop-up on a session page): no refresh or match changes; `then` adds the moment of the event. */
-export default function History({ product, rev, onClose, onFix, onShoppers, readOnly, then, onOpenPrices }) {
-  const s = useApi('/prices/history', { product_id: product.product_id, rev }, { scoped: false })
+export default function History({ product: regular, rules, offers: pageOffers, rev, onClose, onFix, onShoppers, readOnly, then, onOpenPrices }) {
+  const [offers, setOffers] = useState(pageOffers || {})  // starts as the page has it; changes here are for this pop-up only
+  const rulesOn = !readOnly && rules
+  const product = rulesOn ? withOffers(regular, offers, rules) : regular  // `product.our_price` is then the discounted price
+  const s = useApi('/prices/history', { product_id: regular.product_id, rev }, { scoped: false })
   const panel = useRef(null)
   useEffect(() => {
     const returnFocus = document.activeElement
@@ -155,16 +158,18 @@ export default function History({ product, rev, onClose, onFix, onShoppers, read
           )}
           <button type="button" className="pi-iconbtn pi-close" onClick={onClose} aria-label="Close" title="Close"><Icon name="close" size={16} /></button>
         </div>
+        {rulesOn && <OfferChecks value={offers} onChange={setOffers} rules={rules} price={regular.our_price} label="Compare Roopsee price after" />}
         {then && <Then then={then} />}
         <div className="pi-shopcards">
           <div className={`pi-shopcard${toneClass(product.our_price, rowPrices(product))}`} title={toneText(product.our_price, rowPrices(product)) || undefined}>
             <div className="pi-shopcard-head"><i style={{ background: 'var(--text-primary)' }} /><b>Roopsee</b>{toneClass(product.our_price, rowPrices(product)) === ' tone-green' && <span className="badge pi-low tone-green">Cheapest</span>}</div>
             <div className="pi-shopcard-price">{inr(product.our_price)}{product.our_mrp > product.our_price && <span className="pi-sub"><s>{inr(product.our_mrp)}</s> {pct(product.our_discount, 0)} off</span>}</div>
+            {product.regular_price != null && <span className="pi-sub">Regular price {inr(product.regular_price)}</span>}
             <span className="pi-sub">{num(product.views)} views · {num(product.orders)} orders in the report dates</span>
           </div>
           {SITES.map(([k, label]) => <ShopCard key={k} product={product} site={k} label={label} onFix={onFix} readOnly={readOnly} />)}
         </div>
-        <Loading state={s}>{(d) => <Graph data={d} product={product} mark={then ? new Date(then.at).getTime() : null} />}</Loading>
+        <Loading state={s}>{(d) => <Graph data={d} product={product} offers={rulesOn ? offers : null} rules={rulesOn ? rules : null} mark={then ? new Date(then.at).getTime() : null} />}</Loading>
       </div>
     </div>
   )

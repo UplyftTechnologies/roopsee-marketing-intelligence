@@ -806,7 +806,9 @@ def _rows(d_from=None, d_to=None, include_excluded=False) -> list[dict]:
 @app.get("/api/prices/compare")
 def prices_compare(date_from: str | None = None, date_to: str | None = None, include_excluded: bool = False):
     """One row per catalogue product: our price, each site's latest regular price, the cheapest, our gap, and our own demand in the dates."""
-    return {"rows": _rows(date_from, date_to, include_excluded), "sites": [{"key": s, "label": P.LABEL[s]} for s in P.SITES]}
+    from .products import OFFER_RULES  # here, not at the top: products imports this module
+    rules = {k: OFFER_RULES[k] for k in ("new15_percent", "new15_min_subtotal", "app_percent", "online_percent")}  # the discounts the dashboard can apply to our price
+    return {"rows": _rows(date_from, date_to, include_excluded), "sites": [{"key": s, "label": P.LABEL[s]} for s in P.SITES], "offer_rules": rules}
 
 
 def _med(v):
