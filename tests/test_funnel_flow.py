@@ -38,10 +38,10 @@ class FunnelFlow(unittest.TestCase):
 
             self.assertEqual(opened("dropped", "all"), {"searcher", "gone"})
             self.assertEqual(opened("dropped", "none"), {"gone"})
-            self.assertEqual(opened("dropped", "first", "Searched"), {"searcher"})
-            self.assertEqual(opened("dropped", "first", "Added to wishlist"), set())
-            self.assertEqual(opened("dropped", "did", "Added to wishlist"), {"searcher"})
-            self.assertEqual(opened("went", "first", "Searched"), {"buyer"})
+            self.assertEqual(opened("dropped", "first", "search_performed"), {"searcher"})
+            self.assertEqual(opened("dropped", "first", "added_to_wishlist"), set())
+            self.assertEqual(opened("dropped", "did", "added_to_wishlist"), {"searcher"})
+            self.assertEqual(opened("went", "first", "search_performed"), {"buyer"})
             self.assertEqual(opened("went", "none"), set())
             self.assertEqual(opened("dropped", "device", "Mobile"), {"searcher", "gone"})
             self.assertEqual(opened("dropped", "back"), set())
@@ -49,10 +49,10 @@ class FunnelFlow(unittest.TestCase):
         view = steps[1]  # viewed a product -> added to cart
         self.assertEqual((view["reached"], view["continued"], view["dropped"], view["left"]), (3, 1, 2, 1))
         self.assertEqual(view["median_s"], 120)
-        self.assertEqual(view["actions"], [{"action": "Searched", "next": 1, "did": 1}, {"action": "Added to wishlist", "next": 0, "did": 1}])
+        self.assertEqual(view["actions"], [{"action": "search_performed", "next": 1, "did": 1}, {"action": "added_to_wishlist", "next": 0, "did": 1}])
         self.assertEqual(sum(x["next"] for x in view["actions"]) + view["left"], view["dropped"])
         self.assertEqual(view["came_back"], 0)
-        self.assertEqual((view["straight"], view["went_actions"]), (0, [{"action": "Searched", "next": 1, "did": 1}]))
+        self.assertEqual((view["straight"], view["went_actions"]), (0, [{"action": "search_performed", "next": 1, "did": 1}]))
 
     def test_campaign_and_ad_set_lists_match_the_session_filters(self):
         con = duckdb.connect()

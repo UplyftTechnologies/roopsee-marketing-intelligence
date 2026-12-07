@@ -105,26 +105,12 @@ _STEPS = [("Sessions", "true", "s.started_at"),
           ("Started payment", "s.f_pay", "coalesce(t.pay, s.started_at)"),
           ("Placed an order", FLAG_ORDER, "coalesce(t.ordered, s.ended_at)")]
 
-# what an event says the person did; events that only record a click or a measurement are left out
-_ACTION = """CASE
-    WHEN e.event_key = 'product_view' THEN 'Viewed more products'
-    WHEN e.event_key = 'add_to_cart' THEN 'Added to cart'
-    WHEN e.event_key = 'view_cart' THEN 'Looked at the cart'
-    WHEN e.event_key = 'checkout_view' THEN 'Opened checkout'
-    WHEN e.event_key = 'pay_started' THEN 'Started payment'
-    WHEN e.event_key = 'payment_failed' THEN 'Payment failed or cancelled'
-    WHEN e.event_key = 'order_placed' THEN 'Placed an order'
-    WHEN e.event_key IN ('address', 'address_saved', 'checked_delivery_pincode', 'clicked_address_modal_open') THEN 'Entered delivery details'
-    WHEN e.event_key = 'login_prompt' THEN 'Was asked to log in'
-    WHEN e.event_key = 'login' THEN 'Logged in'
-    WHEN e.event_key = 'search' THEN 'Searched'
-    WHEN e.event_key = 'wishlist' THEN 'Added to wishlist'
-    WHEN e.event_key IN ('quiz_started', 'quiz_completed') OR (e.is_pageview AND e.page_type = 'quiz') THEN 'Did the skin quiz'
-    WHEN e.event_key = 'assistant' THEN 'Used the assistant'
-    WHEN e.is_pageview AND e.page_type = 'home' THEN 'Went to the home page'
-    WHEN e.is_pageview AND e.page_type = 'shop' THEN 'Browsed the shop'
-    WHEN e.is_pageview AND e.page_type = 'login' THEN 'Opened the login page'
-    WHEN e.is_pageview AND e.page_type = 'my_looks' THEN 'Opened My Looks'
+# what a session did, under the event name the tracker recorded; events that only record a click or a measurement are left out
+_ACTION = """CASE WHEN e.event_key IN ('product_view', 'add_to_cart', 'view_cart', 'checkout_view', 'pay_started', 'payment_failed', 'order_placed', 'address',
+        'address_saved', 'checked_delivery_pincode', 'clicked_address_modal_open', 'login_prompt', 'login', 'search', 'wishlist', 'quiz_started', 'quiz_completed', 'assistant')
+      OR (e.is_pageview AND e.page_type IN ('quiz', 'home', 'shop', 'login', 'my_looks'))
+    THEN CASE WHEN e.event_name IN ('page_viewed', 'page_view') THEN e.event_name || ' (' || coalesce(e.page_type, 'other') || ')'  -- the name alone says no page
+              ELSE e.event_name END
     END"""
 
 _PAGE = {"home": "Home page", "product": "A product page", "shop": "Shop / product list", "quiz": "Skin quiz", "checkout": "Checkout",
@@ -221,7 +207,7 @@ def funnel_flow(date_from: str | None = None, date_to: str | None = None, includ
         a.append(channel)
     with scratch() as run:
         # the events of the sessions in range, read once: every query below uses this small copy instead of the whole events table
-        run(f"""CREATE OR REPLACE TEMP TABLE ff_events AS SELECT e.session_id, e.ts, e.id, e.event_key, e.page_type, e.is_pageview, e.is_dup
+        run(f"""CREATE OR REPLACE TEMP TABLE ff_events AS SELECT e.session_id, e.ts, e.id, e.event_name, e.event_key, e.page_type, e.is_pageview, e.is_dup
                 FROM events_clean e WHERE e.session_id IN (SELECT s.session_id FROM sessions s WHERE {w})""", a)
         return {"steps": [_flow_step(i, w, a, run) for i in range(len(_STEPS) - 1)]}
 

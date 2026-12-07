@@ -1,4 +1,4 @@
-import { Fragment } from 'react'
+import { Fragment, useState } from 'react'
 import { num, pct, useApi, useFilters, usePersisted } from '../api'
 import { Card, Loading } from '../ui'
 
@@ -15,22 +15,28 @@ function Column({ name, top, sub, height, title, onClick, extra }) {
       <button type="button" className="ff-colbtn" onClick={onClick} title={title}>
         <span className="ff-top"><b>{top}</b><em>{sub}</em></span>
         <span className="ff-track"><i style={{ height: `${height * 100}%` }} /></span>
-        <span className="ff-name">{name}</span>
+        <span className="ff-name">{String(name).split(/(?<=_)/).map((part, i) => <Fragment key={i}>{i > 0 && <wbr />}{part}</Fragment>)}</span>  {/* long event names break after an underscore */}
       </button>
       {extra && <button type="button" className="ff-extra" onClick={extra.open} title="Open these sessions">{extra.text}</button>}
     </div>
   )
 }
 
-/** A chart of columns: sessions per name, with their share of the sessions in `total`. */
+const SHOWN = 12
+
+/** A chart of columns: sessions per name, with their share of the sessions in `total`. The largest are shown; `keep` rows always are. */
 function Bars({ title, rows, total, half }) {
+  const [all, setAll] = useState(false)
   if (!rows.length) return null
+  const top = rows.filter((r) => !r.keep).slice(0, SHOWN)
+  const visible = all ? rows : rows.filter((r) => r.keep || top.includes(r))
   return (
     <div className={`ff-chart${half ? ' half' : ''}`}>
       <b>{title}</b>
       <div className="ff-cols">
-        {rows.map((r) => <Column key={r.name} name={r.name} top={num(r.value)} sub={pct(share(r.value, total), 0)} height={share(r.value, total)} title={`Open these ${num(r.value)} sessions`} onClick={r.open} extra={r.extra} />)}
+        {visible.map((r) => <Column key={r.name} name={r.name} top={num(r.value)} sub={pct(share(r.value, total), 0)} height={share(r.value, total)} title={`Open these ${num(r.value)} sessions`} onClick={r.open} extra={r.extra} />)}
       </div>
+      {(all || visible.length < rows.length) && <button type="button" className="btn small" onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${rows.length}`}</button>}
     </div>
   )
 }
@@ -71,14 +77,14 @@ function Link({ step, open, onToggle, onWent, onDropped, onLine }) {
       {open && step.continued > 0 && (
         <div className="ff-detail went">
           <Bars title={`First thing done on the way to “${step.to}”`} total={step.continued}
-            rows={[...named(step.went_actions, went_), ...(step.straight ? [{ name: 'Went straight on', value: step.straight, open: () => went_('none', '', 'went straight on') }] : [])].sort((a, b) => b.value - a.value)} />
+            rows={[...named(step.went_actions, went_), ...(step.straight ? [{ name: 'Went straight on', keep: true, value: step.straight, open: () => went_('none', '', 'went straight on') }] : [])].sort((a, b) => b.value - a.value)} />
           <Bars title="Done at any point before moving on" total={step.continued} rows={[...step.went_actions].sort((a, b) => b.did - a.did).map((a) => ({ name: a.action, value: a.did, open: () => went_('did', a.action, `did “${a.action}” before moving on`) }))} />
         </div>
       )}
       {open && step.dropped > 0 && (
         <div className="ff-detail">
           <Bars title="First thing the dropped sessions did next" total={step.dropped}
-            rows={[...named(step.actions, dropped), ...(step.left ? [{ name: 'Left with no further action', value: step.left, open: () => dropped('none', '', 'left with no further action') }] : [])].sort((a, b) => b.value - a.value)} />
+            rows={[...named(step.actions, dropped), ...(step.left ? [{ name: 'Left with no further action', keep: true, value: step.left, open: () => dropped('none', '', 'left with no further action') }] : [])].sort((a, b) => b.value - a.value)} />
           <Bars half title="Where their visit ended" total={step.dropped} rows={step.exits.map((x) => ({ name: x.page, value: x.sessions, open: () => dropped('exit', x.key, `visit ended on: ${x.page}`) }))} />
           <Split title="Drop-off by channel" rows={step.by_channel} onOpen={(name) => dropped('channel', name, `channel ${name}`)} />
           <Split title="Drop-off by device" rows={step.by_device} onOpen={(name) => dropped('device', name, `device ${name}`)} />

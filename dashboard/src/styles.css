@@ -134,7 +134,7 @@ tr.excluded td { color: var(--text-muted); }
 .ff-chart { grid-column: 1 / -1; min-width: 0; }
 .ff-chart.half { grid-column: auto; }
 .ff-cols { display: flex; align-items: flex-start; gap: 6px; overflow-x: auto; padding: 8px 0 4px; }
-.ff-col { flex: 1 0 84px; max-width: 130px; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 12px; text-align: center; }
+.ff-col { flex: 1 0 96px; max-width: 130px; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 12px; text-align: center; }
 .ff-colbtn { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; padding: 4px 2px; background: none; border: 0; border-radius: 6px; font: inherit; color: inherit; cursor: pointer; }
 .ff-colbtn:hover { background: var(--surface-2); }
 .ff-top { display: flex; flex-direction: column; line-height: 1.3; }
@@ -142,7 +142,7 @@ tr.excluded td { color: var(--text-muted); }
 .ff-top em { font-style: normal; color: var(--text-secondary); }
 .ff-track { display: flex; align-items: flex-end; width: 28px; height: 130px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
 .ff-track i { display: block; width: 100%; min-height: 2px; background: var(--critical); }
-.ff-name { line-height: 1.25; }
+.ff-name { line-height: 1.25; overflow-wrap: anywhere; max-width: 100%; }
 .ff-extra, .ff-back { background: none; border: 0; padding: 0; font: inherit; color: var(--text-secondary); text-align: left; cursor: pointer; }
 .ff-extra { font-size: 11px; text-align: center; }
 .ff-extra:hover, .ff-back:not(:disabled):hover { text-decoration: underline; }
