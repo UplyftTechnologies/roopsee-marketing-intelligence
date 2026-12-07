@@ -133,13 +133,47 @@ def sessions(date_from: str | None = None, date_to: str | None = None, include_e
     return {"total": total, "rows": rows, "pain_title": pain_filter.title(spec)}
 
 
-@app.get("/api/sessions/ads")
-def session_ads(date_from: str | None = None, date_to: str | None = None, include_excluded: bool = False, limit: int = 80):
-    """The Meta ads that brought visits in these dates (for the Ad filter of the Sessions tab), with their names where Meta is synced."""
+_CAMPAIGN_OF = "coalesce(sm.meta_campaign_id, nullif(s.campaign, '(not set)'))"  # the campaign of a visit, as the campaign filter matches it
+
+
+def _paid_meta(date_from, date_to, include_excluded, campaign_id=None, adset=None) -> tuple[str, list]:
+    """The Paid Meta visits in the dates, narrowed to a campaign / ad set the same way the session list narrows them."""
     w, a = sess_where(date_from, date_to, include_excluded)
-    return q(f"""SELECT sa.ad_id, ae.name, count(*) AS sessions, count(*) FILTER (WHERE jy.chat_opened) AS roop FROM sessions s JOIN session_attrib sa ON sa.session_id = s.session_id
+    w += " AND s.channel = 'Paid Meta'"
+    if campaign_id:
+        w += " AND (s.campaign = ? OR sm.meta_campaign_id = ?)"
+        a += [campaign_id, campaign_id]
+    if adset:
+        w += " AND sa.adset_id = ?"
+        a.append(adset)
+    return w, a
+
+
+@app.get("/api/sessions/ads")
+def session_ads(date_from: str | None = None, date_to: str | None = None, include_excluded: bool = False, limit: int = 80,
+                campaign_id: str | None = None, adset: str | None = None):
+    """The Meta ads that brought visits in these dates (for the Ad filter of the Sessions tab), with their names where Meta is synced."""
+    w, a = _paid_meta(date_from, date_to, include_excluded, campaign_id, adset)
+    return q(f"""SELECT sa.ad_id, ae.name, count(*) AS sessions, count(*) FILTER (WHERE jy.chat_opened) AS roop,
+                        any_value(sa.adset_id) AS adset_id, any_value({_CAMPAIGN_OF}) AS campaign_id
+                 FROM sessions s JOIN session_attrib sa ON sa.session_id = s.session_id LEFT JOIN session_meta sm ON sm.session_id = s.session_id
                  LEFT JOIN meta_ad_dim ae ON ae.ad_id = sa.ad_id
-                 LEFT JOIN journey_sessions jy ON jy.session_id = s.session_id WHERE {w} AND s.channel = 'Paid Meta' GROUP BY 1, 2 ORDER BY sessions DESC, 1 LIMIT ?""", [*a, max(1, min(int(limit), 300))])
+                 LEFT JOIN journey_sessions jy ON jy.session_id = s.session_id WHERE {w} GROUP BY 1, 2 ORDER BY sessions DESC, 1 LIMIT ?""", [*a, max(1, min(int(limit), 300))])
+
+
+@app.get("/api/sessions/ad-groups")
+def session_ad_groups(date_from: str | None = None, date_to: str | None = None, include_excluded: bool = False, campaign_id: str | None = None):
+    """The campaigns and ad sets that brought visits in these dates; the ad sets are those of `campaign_id` when one is chosen."""
+    w, a = _paid_meta(date_from, date_to, include_excluded)
+    campaigns = q(f"""WITH v AS (SELECT {_CAMPAIGN_OF} AS id, count(*) AS sessions FROM sessions s LEFT JOIN session_meta sm ON sm.session_id = s.session_id WHERE {w} GROUP BY 1),
+        names AS (SELECT id, max(name) AS name FROM (SELECT campaign_id AS id, campaign_name AS name FROM raw_meta_insights
+                  UNION ALL SELECT entity_id, name FROM raw_meta_entities WHERE entity_type = 'campaign') GROUP BY 1)
+        SELECT v.id, names.name, v.sessions FROM v LEFT JOIN names ON names.id = v.id WHERE v.id IS NOT NULL ORDER BY v.sessions DESC, v.id LIMIT 300""", a)
+    w, a = _paid_meta(date_from, date_to, include_excluded, campaign_id)
+    adsets = q(f"""SELECT sa.adset_id AS id, d.name, count(*) AS sessions, any_value({_CAMPAIGN_OF}) AS campaign_id
+        FROM sessions s JOIN session_attrib sa ON sa.session_id = s.session_id LEFT JOIN session_meta sm ON sm.session_id = s.session_id
+        LEFT JOIN meta_adset_dim d ON d.adset_id = sa.adset_id WHERE {w} AND sa.adset_id IS NOT NULL GROUP BY 1, 2 ORDER BY sessions DESC, 1 LIMIT 300""", a)
+    return {"campaigns": campaigns, "adsets": adsets}
 
 
 @app.get("/api/sessions/counts")

@@ -67,7 +67,21 @@ export default function Sessions() {
   const painKey = pain ? JSON.stringify(pain) : undefined
   const [flow, setFlow] = usePersisted('sessions.flow', sh?.flow ?? pre.flow ?? null, fresh)  // a line clicked on the Funnel's purchase flow
   const flowKey = flow ? JSON.stringify(flow) : undefined
-  const adList = useApi('/sessions/ads')
+  const adList = useApi('/sessions/ads', { campaign_id: campaignId || undefined, adset: adset || undefined })
+  const groups = useApi('/sessions/ad-groups', { campaign_id: campaignId || undefined })
+  const nameIn = (list, id) => (list || []).find((x) => x.id === id)?.name || id
+  // choosing a campaign (or ad set) keeps a narrower choice only when it belongs to it
+  const pickCampaign = (v) => {
+    const set = (groups.data?.adsets || []).find((x) => x.id === adset)
+    const one = (adList.data || []).find((x) => x.ad_id === ad)
+    if (v && adset && set?.campaign_id !== v) setAdset('')
+    if (v && ad && one?.campaign_id !== v) setAd('')
+    setCampaignId(v)
+  }
+  const pickAdset = (v) => {
+    if (v && ad && (adList.data || []).find((x) => x.ad_id === ad)?.adset_id !== v) setAd('')
+    setAdset(v)
+  }
   const evNames = useApi('/events/names', {}, { scoped: false })
   const [sort, setSort] = usePersisted('sessions.sort', sh?.sort ?? { key: 'started_at', dir: 'desc' }, fresh)
   const [limit, setLimit] = usePersisted('sessions.limit', 50)
@@ -99,8 +113,8 @@ export default function Sessions() {
     ...lacks.map((k) => ({ id: `n-${k}`, text: `Did not: ${LABEL[k]}`, off: () => setFlag(k, 'any') })),
     ...(event.trim() ? [{ id: 'ev', text: `Had event: ${event.trim()}`, off: () => setEvent('') }] : []),
     ...(ad ? [{ id: 'ad', text: `Ad: ${(adList.data || []).find((x) => x.ad_id === ad)?.name || ad}`, off: () => setAd('') }] : []),
-    ...(adset ? [{ id: 'adset', text: `Ad set: ${adset}`, off: () => setAdset('') }] : []),
-    ...(campaignId ? [{ id: 'cid', text: `Campaign: ${campaignId}`, off: () => setCampaignId('') }] : []),
+    ...(adset ? [{ id: 'adset', text: `Ad set: ${nameIn(groups.data?.adsets, adset)}`, off: () => setAdset('') }] : []),
+    ...(campaignId ? [{ id: 'cid', text: `Campaign: ${nameIn(groups.data?.campaigns, campaignId)}`, off: () => setCampaignId('') }] : []),
     ...(region ? [{ id: 'reg', text: `Browsing from: ${region.split(',').join(' / ')}`, off: () => setRegion('') }] : []),
     ...(city ? [{ id: 'cty', text: `City: ${city.split(',').join(' / ')}`, off: () => setCity('') }] : []),
     ...(dState ? [{ id: 'dst', text: `Delivery state: ${dState.split(',').join(' / ')}`, off: () => setDState('') }] : []),
@@ -174,6 +188,16 @@ export default function Sessions() {
                 <input className="field" list="event-names" value={event} onChange={(e) => setEvent(e.target.value)} placeholder="checked_delivery_pincode" aria-label="Had event" style={{ width: 200 }} />
                 <datalist id="event-names">{(evNames.data || []).map((e) => <option key={e.event_name} value={e.event_name}>{`${e.sessions} sessions`}</option>)}</datalist>
               </label>
+              {[['Campaign', 'All campaigns', campaignId, pickCampaign, groups.data?.campaigns, 'Only visits from this Meta campaign'],
+                ['Ad set', 'All ad sets', adset, pickAdset, groups.data?.adsets, 'Only visits from this Meta ad set']].map(([label, all, value, pick, list, tip]) => (
+                <label key={label} className="flag-row" title={tip}><span className="flag-name">{label}</span>
+                  <select className="field" value={value} onChange={(e) => pick(e.target.value)} aria-label={label} style={{ maxWidth: 220 }}>
+                    <option value="">{all}</option>
+                    {value && !(list || []).some((x) => x.id === value) && <option value={value}>{value}</option>}
+                    {(list || []).map((x) => <option key={x.id} value={x.id}>{`${x.name || x.id} (${num(x.sessions)})`}</option>)}
+                  </select>
+                </label>
+              ))}
               <label className="flag-row" title="Only visits that came from this Meta ad (the ad id in the link)"><span className="flag-name">Ad</span>
                 <select className="field" value={ad} onChange={(e) => setAd(e.target.value)} aria-label="Ad" style={{ maxWidth: 220 }}>
                   <option value="">All ads</option>

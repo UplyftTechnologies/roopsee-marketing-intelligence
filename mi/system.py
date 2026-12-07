@@ -4,12 +4,17 @@ from datetime import date, datetime, timedelta, timezone
 
 from . import adimages, core, extract, meta as meta_mod, transform
 from .transform import EXCLUSION_KINDS
+from .cache import memo
 from .core import JOB, _run_job, app, has_tables, one, q
 
 
 @app.get("/api/meta")
 def meta():
-    out = {"job": JOB, "kinds": EXCLUSION_KINDS, "ready": False}
+    return {"job": JOB, "kinds": EXCLUSION_KINDS, "ready": False, **memo("meta", (), _data_status)}  # the job is read live, the counts only after a change
+
+
+def _data_status() -> dict:
+    out = {}
     out["raw_events"] = one("SELECT count(*) AS n, min(created_at) AS first, max(created_at) AS last FROM raw_event_log")
     if has_tables():
         out["ready"] = True

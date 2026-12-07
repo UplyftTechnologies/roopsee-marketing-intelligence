@@ -115,7 +115,7 @@ function Then({ then }) {
 /** `readOnly` (the pop-up on a session page): no refresh or match changes; `then` adds the moment of the event. */
 export default function History({ product: regular, rules, offers: pageOffers, rev, onClose, onFix, onShoppers, readOnly, then, onOpenPrices }) {
   const [offers, setOffers] = useState(pageOffers || {})  // starts as the page has it; changes here are for this pop-up only
-  const rulesOn = !readOnly && rules
+  const rulesOn = Boolean(rules)  // the discount boxes show wherever the comparison is opened from
   const product = rulesOn ? withOffers(regular, offers, rules) : regular  // `product.our_price` is then the discounted price
   const s = useApi('/prices/history', { product_id: regular.product_id, rev }, { scoped: false })
   const panel = useRef(null)

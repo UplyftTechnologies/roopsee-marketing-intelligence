@@ -11,7 +11,7 @@ import duckdb
 from mi import core, extract, transform
 from mi.db import RAW_SCHEMAS, init_raw
 from mi.overview import funnel_flow
-from mi.sessions import sessions
+from mi.sessions import session_ad_groups, session_ads, sessions
 from tests.test_searches import event
 
 
@@ -53,6 +53,25 @@ class FunnelFlow(unittest.TestCase):
         self.assertEqual(sum(x["next"] for x in view["actions"]) + view["left"], view["dropped"])
         self.assertEqual(view["came_back"], 0)
         self.assertEqual((view["straight"], view["went_actions"]), (0, [{"action": "Searched", "next": 1, "did": 1}]))
+
+    def test_campaign_and_ad_set_lists_match_the_session_filters(self):
+        con = duckdb.connect()
+        self.addCleanup(con.close)
+        init_raw(con)
+        link = "https://roopsee.com/?utm_source=facebook&utm_medium=paid&utm_campaign={}&utm_term={}&utm_content={}"
+        events = [event(f"e{n}", f"10:0{n}:00", "product_viewed", session=s) for n, s in enumerate(("one", "two", "three"))]
+        for e, tags in zip(events, (("c1", "set1", "ad1"), ("c1", "set2", "ad2"), ("c2", "set3", "ad3"))):
+            e["page_link"] = link.format(*tags)
+        extract._insert(con, "raw_event_log", extract._frame(events, RAW_SCHEMAS["raw_event_log"]), ignore=True)
+        transform.run(con)
+        with patch.object(core, "CON", con):
+            groups = session_ad_groups(campaign_id="c1")
+            self.assertEqual({(x["id"], x["sessions"]) for x in groups["campaigns"]}, {("c1", 2), ("c2", 1)})
+            self.assertEqual({x["id"] for x in groups["adsets"]}, {"set1", "set2"})
+            self.assertEqual({x["ad_id"] for x in session_ads(campaign_id="c1")}, {"ad1", "ad2"})
+            self.assertEqual({x["ad_id"] for x in session_ads(campaign_id="c1", adset="set2")}, {"ad2"})
+            self.assertEqual(sessions(campaign_id="c1")["total"], 2)
+            self.assertEqual(sessions(adset="set3")["total"], 1)
 
 
 if __name__ == "__main__":

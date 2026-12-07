@@ -32,6 +32,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel
 
 from . import core, price_sites as P, price_sync as S
+from .cache import changed, memo
 from .core import app, one, q, ratio
 from .db import DB_LOCK
 
@@ -544,7 +545,10 @@ def prices_status():
 @app.post("/api/prices/sync")
 def prices_sync():
     """With sharing on: send what waits on this computer and fetch what others added. The screen calls it when the tab opens."""
-    return S.sync()
+    out = S.sync()
+    if any((out.get("received") or {}).values()) or (out.get("enabled") and not out.get("ok")):  # something may have arrived
+        changed()
+    return out
 
 
 @app.post("/api/prices/upload")
@@ -801,8 +805,8 @@ def _rows(d_from=None, d_to=None, include_excluded=False, offers: str | None = N
     if _have("price_snapshots"):
         for r in q(LATEST):
             latest.setdefault(r["product_id"], {})[r["site"]] = r
-    dem = _demand(d_from, d_to, include_excluded)
-    lowest = _lowest_ever()
+    dem = memo("price-demand", (d_from, d_to, include_excluded), lambda: _demand(d_from, d_to, include_excluded))  # the same for every tab and every offer ticked
+    lowest = memo("price-lowest", (), _lowest_ever)
     matches = _matches() if _have("price_matches") else {}
     out = []
     for p in prods:

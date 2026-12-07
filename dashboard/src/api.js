@@ -1,6 +1,17 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 
-export async function api(path, { method = 'GET', params, body } = {}) {
+// What each report last answered, so coming back to a page shows it at once while it is asked again (kept until the page is reloaded).
+const seen = new Map()
+const KEEP = 60
+const remember = (key, data) => {
+  seen.delete(key)
+  seen.set(key, data)
+  if (seen.size > KEEP) seen.delete(seen.keys().next().value)
+}
+const READ_ONLY = ['/journey-presets/match', '/prices/sync']  // POSTs after which what is on screen is still right
+
+export async function api(path, { method = 'GET', params, body, signal } = {}) {
+  if (method !== 'GET' && !READ_ONLY.includes(path)) seen.clear()  // something is being edited: old answers may be wrong
   const qs = new URLSearchParams()
   Object.entries(params || {}).forEach(([k, v]) => {
     if (Array.isArray(v)) v.forEach((x) => qs.append(k, x))  // repeated parameter (e.g. several payload filters)
@@ -8,6 +19,7 @@ export async function api(path, { method = 'GET', params, body } = {}) {
   })
   const res = await fetch(`/api${path}${qs.toString() ? `?${qs}` : ''}`, {
     method,
+    signal,
     headers: body ? { 'Content-Type': 'application/json' } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   })
@@ -57,21 +69,26 @@ export const useFilters = () => useContext(FilterCtx)
 /** Fetch with the global date range + include-excluded flag applied (pass `scoped: false` to skip). */
 export function useApi(path, extra = {}, { scoped = true } = {}) {
   const f = useFilters()
-  const [state, setState] = useState({ data: null, loading: true, error: null })
   const [attempt, setAttempt] = useState(0)
   const dev = scoped && f.deviceApplies ? f.deviceType || '' : ''
   const sales = scoped && f.salesApplies ? f.salesBasis || '' : ''
   const key = JSON.stringify([path, extra, scoped ? [f.from, f.to, f.includeExcluded, dev, sales] : null, f.tick])
+  const [state, setState] = useState(() => ({ data: seen.get(key) ?? null, loading: true, error: null }))
   useEffect(() => {
-    let live = true
-    setState((s) => ({ ...s, loading: true, error: null }))
+    const stop = new AbortController()  // a request nobody waits for any more is dropped, freeing the browser's connection
+    const last = seen.get(key)
+    setState((s) => ({ data: last ?? s.data, loading: true, error: null }))
     const params = scoped
       ? { date_from: f.from, date_to: f.to, include_excluded: f.includeExcluded, device_type: dev || undefined, sales: sales || undefined, ...extra }
       : extra
-    api(path, { params })
-      .then((data) => live && setState({ data, loading: false, error: null }))
-      .catch((error) => live && setState({ data: null, loading: false, error: error.message }))
-    return () => { live = false }
+    api(path, { params, signal: stop.signal })
+      .then((data) => {
+        if (stop.signal.aborted) return
+        remember(key, data)
+        setState({ data, loading: false, error: null })
+      })
+      .catch((error) => { if (!stop.signal.aborted) setState({ data: null, loading: false, error: error.message }) })
+    return () => stop.abort()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, attempt])
   return { ...state, retry: () => setAttempt((n) => n + 1) }

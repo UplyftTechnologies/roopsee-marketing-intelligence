@@ -12,7 +12,7 @@ The code is split by area; this file only wires the parts together and serves th
   deeper      ads & landing-page cards, ad -> concern -> product segments     people labels shown on Audiences
 The API process owns the DuckDB file (single writer). Reads are not blocked by a rebuild (it is one transaction).
 """
-from . import acquisition, alerts, chats, core, deeper, events, exclusions, geo, journey_detail, journeys, logins, meta_ads, meta_map, orders, overview, pain, people, placements, presets, price_shoppers, prices, products, roop_campaigns, searches, segments, sessions, speed, system, updater
+from . import acquisition, alerts, cache, chats, core, deeper, events, exclusions, geo, journey_detail, journeys, logins, meta_ads, meta_map, orders, overview, pain, people, placements, presets, price_shoppers, prices, products, roop_campaigns, searches, segments, sessions, speed, system, updater
 from .config import ROOT
 from .core import app
 

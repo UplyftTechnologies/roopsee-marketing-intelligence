@@ -479,4 +479,5 @@ def price_of_product(product_id: str, at: str | None = None, price: float | None
         then["shops"] = {s: b.as_of(b.shop.get((product_id, s), []), t) for s in P.SITES}
         then["at"] = at
         then["fresh_hours"] = FRESH_HOURS
-    return {"row": row, "then": then}
+    from .products import OFFER_RULES  # here, not at the top: products imports the price modules
+    return {"row": row, "then": then, "offer_rules": OFFER_RULES}

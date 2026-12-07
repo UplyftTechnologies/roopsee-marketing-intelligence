@@ -2,7 +2,7 @@
 import contextvars
 import re
 import threading
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from datetime import date, datetime, timedelta
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -112,6 +112,30 @@ def q(sql: str, args: list | tuple = ()) -> list[dict]:
             cols = [d[0] for d in cur.description]
             return [dict(zip(cols, r)) for r in cur.fetchall()]
         finally:
+            cur.close()
+
+
+@contextmanager
+def scratch():
+    """Like q(), but every query runs on the same cursor, so a TEMP table built by one can be read by the next (it goes when the block ends).
+    Used by reports that would otherwise read the whole events table once per query."""
+    with DB_LOCK:
+        cur = CON.cursor()
+        cur.execute("SET TimeZone='Asia/Kolkata'")
+
+    def run(sql: str, args: list | tuple = ()) -> list[dict]:
+        sql = narrow(sql, DEVICE.get(), SALES.get())
+        with DB_LOCK:  # per query, so other pages are not held up for the whole report
+            cur.execute(sql, list(args))
+            if cur.description is None:
+                return []
+            cols = [d[0] for d in cur.description]
+            return [dict(zip(cols, r)) for r in cur.fetchall()]
+
+    try:
+        yield run
+    finally:
+        with DB_LOCK:
             cur.close()
 
 

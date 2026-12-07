@@ -4,7 +4,7 @@ from datetime import date, timedelta
 from fastapi import HTTPException
 
 from .acquisition import campaigns
-from .core import app, one, prev_range, q, ratio, sess_where
+from .core import app, one, prev_range, q, ratio, scratch, sess_where
 from .logins import login_kpis, login_series
 from .meta_ads import _meta_blended, _meta_rows, _meta_totals
 from .orders import basket
@@ -131,21 +131,23 @@ _PAGE = {"home": "Home page", "product": "A product page", "shop": "Shop / produ
          "order_confirm": "Order confirmation", "login": "Login page", "my_looks": "My Looks", "other": "Other page"}
 
 
-def _flow_base(i: int, w: str) -> str:
-    """The tables behind one pair of steps: b = sessions that reached the first, d = those that did not go on, acts / gacts = what each group did."""
+def _flow_base(i: int, w: str, events: str = "events_clean") -> str:
+    """The tables behind one pair of steps: b = sessions that reached the first, d = those that did not go on, acts / gacts = what each group did.
+    `events` can be a smaller copy of events_clean holding only the sessions in range."""
     (_, reached, at), (_, next_reached, next_at) = _STEPS[i], _STEPS[i + 1]
     return f"""WITH t AS (SELECT session_id, min(ts) FILTER (WHERE event_key = 'product_view') AS product, min(ts) FILTER (WHERE event_key = 'add_to_cart') AS cart,
                     min(ts) FILTER (WHERE event_key = 'checkout_view') AS checkout, min(ts) FILTER (WHERE event_key = 'pay_started') AS pay,
-                    min(ts) FILTER (WHERE event_key = 'order_placed') AS ordered FROM events_clean GROUP BY 1),
+                    min(ts) FILTER (WHERE event_key = 'order_placed') AS ordered FROM {events}
+                    WHERE event_key IN ('product_view', 'add_to_cart', 'checkout_view', 'pay_started', 'order_placed') GROUP BY 1),
         b AS (SELECT s.session_id, s.channel, CASE WHEN s.is_app THEN 'Android app' ELSE coalesce(s.device, 'Unknown') END AS device,
                     coalesce(s.user_id, s.visitor_key) AS person, s.user_id, {at} AS step_ts, {next_at} AS next_ts, coalesce({next_reached}, false) AS went_on
               FROM sessions s LEFT JOIN session_orders o ON o.session_id = s.session_id LEFT JOIN t ON t.session_id = s.session_id
               WHERE {w} AND {reached}),
         d AS (SELECT * FROM b WHERE NOT went_on),
-        acts AS (SELECT e.session_id, e.ts, e.id, {_ACTION} AS action FROM events_clean e JOIN d ON d.session_id = e.session_id
-                 WHERE NOT e.is_dup AND e.ts > d.step_ts),
-        gacts AS (SELECT e.session_id, e.ts, e.id, {_ACTION} AS action FROM events_clean e JOIN b ON b.session_id = e.session_id
-                  WHERE b.went_on AND NOT e.is_dup AND e.ts > b.step_ts AND e.ts < b.next_ts)"""  # what those who went on did on the way
+        acts AS (SELECT e.session_id, e.ts, e.id, {_ACTION} AS action FROM {events} e JOIN d ON d.session_id = e.session_id
+                 WHERE NOT e.is_dup AND (e.event_key IS NOT NULL OR e.is_pageview) AND e.ts > d.step_ts),  -- every action is one of the two
+        gacts AS (SELECT e.session_id, e.ts, e.id, {_ACTION} AS action FROM {events} e JOIN b ON b.session_id = e.session_id
+                  WHERE b.went_on AND NOT e.is_dup AND (e.event_key IS NOT NULL OR e.is_pageview) AND e.ts > b.step_ts AND e.ts < b.next_ts)"""  # what those who went on did on the way
 
 
 _CAME_BACK = """FROM d JOIN orders_clean oc ON oc.is_valid AND oc.ts > d.step_ts AND oc.ts <= d.step_ts + INTERVAL 7 DAY
@@ -182,23 +184,24 @@ def flow_condition(spec: str, date_from, date_to, include_excluded) -> tuple[str
     return f"s.session_id IN ({_flow_base(i, w)} {sql})", [*a, *more]
 
 
-def _flow_step(i: int, w: str, a: list) -> dict:
-    """One pair of neighbouring steps: the sessions that reached the first, split by whether they also reached the second."""
+def _flow_step(i: int, w: str, a: list, q) -> dict:
+    """One pair of neighbouring steps: the sessions that reached the first, split by whether they also reached the second.
+    `q` runs on the cursor that holds ff_events (see funnel_flow)."""
     name, next_name = _STEPS[i][0], _STEPS[i + 1][0]
-    base = _flow_base(i, w)
-    k = one(f"""{base} SELECT count(*) reached, count(*) FILTER (WHERE went_on) continued,
+    base = _flow_base(i, w, "ff_events")
+    k = q(f"""{base} SELECT count(*) reached, count(*) FILTER (WHERE went_on) continued,
         median(epoch(next_ts) - epoch(step_ts)) FILTER (WHERE went_on AND next_ts >= step_ts) AS median_s,
         (SELECT count(DISTINCT session_id) FROM acts WHERE action IS NOT NULL) AS active,
         (SELECT count(DISTINCT session_id) FROM gacts WHERE action IS NOT NULL) AS went_active,
         (SELECT count(DISTINCT d.session_id) {_CAME_BACK}) AS came_back
-        FROM b""", a)
+        FROM b""", a)[0]
     def doing(source):  # per action: sessions that did it first, and sessions that did it at all
         return q(f"""{base}, did AS (SELECT action, count(DISTINCT session_id) AS did FROM {source} WHERE action IS NOT NULL GROUP BY 1),
             first AS (SELECT action, count(*) AS next FROM (SELECT session_id, arg_min(action, (ts, id)) AS action FROM {source} WHERE action IS NOT NULL GROUP BY 1) GROUP BY 1)
             SELECT did.action, coalesce(first.next, 0) AS next, did.did FROM did LEFT JOIN first ON first.action = did.action ORDER BY 2 DESC, 3 DESC, 1""", a)
     actions, went_actions = doing("acts"), doing("gacts")
     exits = q(f"""{base} SELECT page, count(*) sessions FROM (SELECT e.session_id, arg_max(e.page_type, (e.ts, e.id)) AS page
-        FROM events_clean e JOIN d ON d.session_id = e.session_id WHERE NOT e.is_dup GROUP BY 1) GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 5""", a)
+        FROM ff_events e JOIN d ON d.session_id = e.session_id WHERE NOT e.is_dup GROUP BY 1) GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 5""", a)
     split = {key: q(f"{base} SELECT {key} AS name, count(*) AS reached, count(*) FILTER (WHERE NOT went_on) AS dropped FROM b GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 6", a)
              for key in ("channel", "device")}
     dropped = k["reached"] - k["continued"]
@@ -216,7 +219,11 @@ def funnel_flow(date_from: str | None = None, date_to: str | None = None, includ
     if channel:
         w += " AND s.channel = ?"
         a.append(channel)
-    return {"steps": [_flow_step(i, w, a) for i in range(len(_STEPS) - 1)]}
+    with scratch() as run:
+        # the events of the sessions in range, read once: every query below uses this small copy instead of the whole events table
+        run(f"""CREATE OR REPLACE TEMP TABLE ff_events AS SELECT e.session_id, e.ts, e.id, e.event_key, e.page_type, e.is_pageview, e.is_dup
+                FROM events_clean e WHERE e.session_id IN (SELECT s.session_id FROM sessions s WHERE {w})""", a)
+        return {"steps": [_flow_step(i, w, a, run) for i in range(len(_STEPS) - 1)]}
 
 
 def _chg(cur, prev):
