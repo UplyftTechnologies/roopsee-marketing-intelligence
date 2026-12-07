@@ -244,3 +244,5 @@ td.num { white-space: nowrap; }
 /* orders table: the profile icon and session button */
 .ord-links { display: inline-flex; align-items: center; gap: 6px; }
 .btn.ord-profile { display: inline-flex; align-items: center; padding: 3px 6px; }
+/* the Update button, when GitHub has something newer */
+.pill-btn.update-ready { background: var(--accent); border-color: var(--accent); color: #fff; }

@@ -1,5 +1,6 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import { DEVICE_OPTIONS, FilterCtx, SALES_OPTIONS, api, decodeShare, encodeShare, num } from './api'
+import UpdateButton from './components/UpdateButton'
 import Icon from './components/Icon'
 import Popover from './components/Popover'
 import DatePicker from './components/DatePicker'
@@ -381,6 +382,7 @@ export default function App() {
                 )}
               </Popover>
             )}
+            <UpdateButton />
             <button type="button" className="pill-btn" disabled={job?.running || startingRefresh} onClick={startRefresh} title="Pull site activity and the product catalog, then rebuild the reports">
               <Icon name="refresh" size={18} />{job?.running || startingRefresh ? 'Updating…' : 'Refresh dashboard'}
             </button>

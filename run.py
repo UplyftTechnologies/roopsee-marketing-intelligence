@@ -222,6 +222,45 @@ def ensure_data(refresh: bool) -> None:
         run([str(VENV_PY), "-m", "mi.cli", "all"])
 
 
+# ------------------------------------------------------------------ server (restarted after the dashboard's Update button)
+RESTART = 42  # mi/updater.py exits with this when new code is in place
+
+
+def start_server():
+    server = subprocess.Popen([str(VENV_PY), "-m", "mi.cli", "serve"], cwd=ROOT, env={**os.environ, "MI_SUPERVISED": "1"})
+    PID_FILE.write_text(str(server.pid))
+    return server
+
+
+def came_up(server) -> bool:
+    for _ in range(60):
+        if server.poll() is not None:
+            return False
+        if port_in_use():
+            return True
+        time.sleep(1)
+    return False
+
+
+def restart_after_update():
+    """Start the updated server; if it does not come up, go back to the version before the update."""
+    say("Restarting after the update...")
+    server = start_server()
+    previous = DATA / "update_previous.txt"
+    if not came_up(server) and previous.exists():
+        say("The new version did not start: going back to the previous one...")
+        if server.poll() is None:
+            kill_tree(server.pid)
+        run(["git", "reset", "--hard", previous.read_text(encoding="utf-8").strip()])
+        ensure_ui(True)
+        server = start_server()
+        if not came_up(server):
+            die("The server did not start. Scroll up for the error message.")
+    previous.unlink(missing_ok=True)
+    print(f"\nReady:  {URL}\n", flush=True)
+    return server
+
+
 # ------------------------------------------------------------------ main
 def main(argv) -> int:
     if "-h" in argv or "--help" in argv:
@@ -247,8 +286,7 @@ def main(argv) -> int:
     ensure_data("--refresh" in argv)
 
     say(f"Starting the dashboard at {URL}   (press Ctrl+C to stop)")
-    server = subprocess.Popen([str(VENV_PY), "-m", "mi.cli", "serve"], cwd=ROOT)
-    PID_FILE.write_text(str(server.pid))
+    server = start_server()
     try:
         for _ in range(60):
             if server.poll() is not None:
@@ -261,7 +299,8 @@ def main(argv) -> int:
         print(f"\nReady:  {URL}\n", flush=True)
         if not no_browser:
             webbrowser.open(URL)
-        server.wait()
+        while server.wait() == RESTART:
+            server = restart_after_update()
     except KeyboardInterrupt:
         print("\nStopping...")
     finally:

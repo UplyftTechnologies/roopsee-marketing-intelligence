@@ -43,6 +43,10 @@ What it does for you – each step is skipped once done, so later starts take a 
 
 `.env` is not in git, so on a new machine copy it into this folder yourself.
 
+**Updating:** the **Update available** button at the top of the dashboard pulls the newest code from `main`, rebuilds and restarts, then reloads the
+page. It needs a git clone with access to the repository, Node.js, and the dashboard started with `run.py`. It refuses when that computer has code
+changes of its own, and keeps the old version if the update fails.
+
 | Command | Does |
 |---|---|
 | `python3 run.py --refresh` | pull the newest events first, then start |
