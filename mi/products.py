@@ -7,44 +7,27 @@ from .core import app
 from .prices import price_catalogue
 
 
-# Keep in step with the Roopsee checkout rules when offers change.
+# Keep in step with the discount simulator (roopsee/skinmeta .../admin/discountSimulator.html) and checkout (checkoutPricing.js).
+# One cart coupon per order. minimum is inclusive, maximum exclusive; a flat coupon takes a fixed amount off the selling price.
 CART_COUPONS = {
     "NEW15": {"audience": "New customers, once per customer", "minimum": 299, "percent": 15},
-    "GLO10": {"audience": "Returning customers, once per customer", "minimum": 500, "maximum": 1000, "percent": 10},
-    "GLO15": {"audience": "Returning customers, once per customer", "minimum": 1000, "percent": 15},
-    "FLAT300": {"audience": "Returning customers", "minimum": 999, "maximum": 1500, "flat": 300},
-    "FLAT500": {"audience": "Returning customers", "minimum": 1499, "flat": 500},
+    "GLO10": {"audience": "Returning customers", "minimum": 299.01, "maximum": 998, "percent": 10},
+    "FLAT150": {"audience": "Returning customers", "minimum": 999, "maximum": 1499, "flat": 150},
+    "FLAT300": {"audience": "Returning customers", "minimum": 1499, "maximum": 1999, "flat": 300},
+    "FLAT500": {"audience": "Returning customers", "minimum": 1999, "flat": 500},
 }
-APP_COUPON = {"code": "APP10", "audience": "First app order", "percent": 10}
-BRAND_COUPON_MINIMUM = 1999
-BRAND_COUPON_PERCENT = 10
-BRAND_COUPONS = {
-    "HARU10": ("Haru Haru Wonder", "Harharu Wonder", "Haruharu"),
-    "TFS10": ("The Face Shop", "TFS"),
-    "MEDICUBE10": ("Medicube",),
-    "COSRX10": ("COSRX",),
-    "AXISY10": ("AXIS-Y", "Axis Y"),
-}
-
-
-def _brand_key(brand: str) -> str:
-    return re.sub(r"[^a-z0-9]", "", brand.lower())
-
-
-BRAND_COUPON_BY_NAME = {_brand_key(name): code for code, names in BRAND_COUPONS.items() for name in names}
+APP_COUPON = {"code": "APP10", "audience": "First app order, new customers", "percent": 10, "minimum": 299}
+FEES = {"delivery": 25, "platform": 15, "below": 299}  # charged when the amount after the coupon is under `below` (never with GLO10)
+ONLINE_PERCENT = 5
 OFFER_RULES = {
-    "effective_date": "2026-11-27",
-    "new15_percent": CART_COUPONS["NEW15"]["percent"],
-    "new15_min_subtotal": CART_COUPONS["NEW15"]["minimum"],
+    "effective_date": "2026-12-03",
+    "online_percent": ONLINE_PERCENT,
     "app_percent": APP_COUPON["percent"],
-    "online_percent": 5,
-    "coupons": [
-        *({"code": code, **rule} for code, rule in CART_COUPONS.items()),
-        APP_COUPON,
-        *({"code": code, "brand": names[0], "minimum": BRAND_COUPON_MINIMUM, "percent": BRAND_COUPON_PERCENT}
-          for code, names in BRAND_COUPONS.items()),
-    ],
+    "app_minimum": APP_COUPON["minimum"],
+    "fees": FEES,
+    "coupons": [*({"code": code, **rule} for code, rule in CART_COUPONS.items()), APP_COUPON],
 }
+OFFER_KEYS = [*(code.lower() for code in CART_COUPONS), "fees", "online", "app"]  # what a caller can switch on in checkout_price()
 TEST_PRODUCT_ID = "RS/T/TE/ROOP/1/01"
 
 
@@ -59,7 +42,24 @@ def _percent_discount(paise: int, percent: int) -> int:
     return ((paise * percent + 5000) // 10000) * 100
 
 
-def offer_prices(mrp: float | None, selling_price: float | None, brand: str | None = None) -> dict:
+def checkout_price(selling: int, offers: set) -> dict:
+    """What a single unit costs, in paise, after the chosen offers, taken in the simulator's order: the best cart coupon among the chosen
+    ones (one per order), the delivery and platform fees, pay online on that, then the app discount on what is left."""
+    coupon, discount = None, 0
+    for code, rule in CART_COUPONS.items():
+        if code.lower() not in offers or selling < _paise(rule["minimum"]) or ("maximum" in rule and selling >= rule["maximum"] * 100):
+            continue
+        amount = min(rule["flat"] * 100 if "flat" in rule else _percent_discount(selling, rule["percent"]), selling)
+        if amount > discount:
+            coupon, discount = code, amount
+    after = selling - discount
+    fees = (FEES["delivery"] + FEES["platform"]) * 100 if "fees" in offers and after < FEES["below"] * 100 and coupon != "GLO10" else 0
+    online = _percent_discount(after + fees, ONLINE_PERCENT) if "online" in offers else 0
+    app = _percent_discount(after + fees - online, APP_COUPON["percent"]) if "app" in offers and selling >= APP_COUPON["minimum"] * 100 else 0
+    return {"coupon": coupon, "coupon_discount": discount, "fees": fees, "online": online, "app": app, "final": after + fees - online - app}
+
+
+def offer_prices(mrp: float | None, selling_price: float | None) -> dict:
     mrp_paise, selling = _paise(mrp), _paise(selling_price)
     prices = {
         "mrp": mrp_paise / 100 if mrp_paise is not None else None,
@@ -74,30 +74,21 @@ def offer_prices(mrp: float | None, selling_price: float | None, brand: str | No
     if selling is None:
         return prices
 
-    discounts = {}
-    for code, rule in CART_COUPONS.items():
-        maximum = rule.get("maximum")
-        if selling < rule["minimum"] * 100 or (maximum is not None and selling >= maximum * 100):
-            continue
-        discounts[code] = rule["flat"] * 100 if "flat" in rule else _percent_discount(selling, rule["percent"])
-
+    # Every cart coupon this price qualifies for, shown on its own
+    discounts = {code: checkout_price(selling, {code.lower()})["coupon_discount"] for code in CART_COUPONS}
+    discounts = {code: amount for code, amount in discounts.items() if amount}
     eligible = "NEW15" in discounts
-    after_new15 = selling - discounts.get("NEW15", 0)
-    app_discount = _percent_discount(after_new15, APP_COUPON["percent"])
-    discounts[APP_COUPON["code"]] = app_discount
-    after_app = after_new15 - app_discount
-
-    brand_coupon = BRAND_COUPON_BY_NAME.get(_brand_key(brand or ""))
-    if brand_coupon and selling >= BRAND_COUPON_MINIMUM * 100:
-        discounts[brand_coupon] = _percent_discount(selling, BRAND_COUPON_PERCENT)
-
-    online_percent = OFFER_RULES["online_percent"]
+    base = {"new15"} if eligible else set()  # the headline prices are for a new customer: NEW15 when the price allows it; no fees
+    full = checkout_price(selling, {*base, "online", "app"})
+    discounts[APP_COUPON["code"]] = full["app"]
+    if not full["app"]:
+        del discounts[APP_COUPON["code"]]
     prices.update(
         new15_eligible=eligible,
-        new15_price=after_new15 / 100 if eligible else None,
-        pay_online_price=(after_new15 - _percent_discount(after_new15, online_percent)) / 100,
-        app_price=(after_app - _percent_discount(after_app, online_percent)) / 100,
-        coupon_discounts={code: discount / 100 for code, discount in discounts.items()},
+        new15_price=checkout_price(selling, base)["final"] / 100 if eligible else None,
+        pay_online_price=checkout_price(selling, {*base, "online"})["final"] / 100,
+        app_price=full["final"] / 100,
+        coupon_discounts={code: amount / 100 for code, amount in discounts.items()},
     )
     return prices
 
@@ -122,6 +113,6 @@ def products_catalogue():
             "type": product["type"],
             "size": product["size"],
             "image": _image_url(product["image"]),
-            **offer_prices(product["mrp"], product["price"], product["brand"]),
+            **offer_prices(product["mrp"], product["price"]),
         })
     return {"rules": OFFER_RULES, "rows": rows}

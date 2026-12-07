@@ -57,7 +57,9 @@
 .pi-count { padding: 0 7px; border-radius: 9px; background: var(--warning-bg); color: var(--text-primary); font-size: 11px; line-height: 18px; }
 .page > .pi-tabs + * { margin-top: 12px; }
 .pi-filters { display: grid; gap: 8px; }
-.pi-offers { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 0 0 8px; }
+.pi-offers { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px; }
+.pi-offers > .pi-sub { font-weight: 600; color: var(--text-primary); margin-right: 4px; }
+.pi-offerbox { padding: 14px 18px; margin: 14px 0 16px; }
 .pi-filter-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .pi-filter-row .search-field { flex: 1 1 180px; max-width: 330px; }
 .pi-filter-row select.field { max-width: 100%; }

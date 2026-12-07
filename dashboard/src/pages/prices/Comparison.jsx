@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { day, inr, num, pct } from '../../api'
 import { Card, Chips, ExportBtn, Search, Table } from '../../ui'
-import { OfferChecks, ToneLegend, withOffers, rowPrices, toneClass, toneText, Gap, RefreshButton, SITES, STATE_TEXT, ShopPrice, Thumb, rowDoubtful, siteName, useNarrow } from './common'
+import { ToneLegend, rowPrices, toneClass, toneText, Gap, RefreshButton, SITES, STATE_TEXT, ShopPrice, Thumb, rowDoubtful, siteName, useNarrow } from './common'
 
 const SORTS = [
   ['name', 'Name (A–Z)', null],
@@ -49,10 +49,9 @@ function ProductCards({ rows, resetKey, onOpen, onReview }) {
   )
 }
 
-export default function Comparison({ rows: all, rules, offers, setOffers, filters, onOpen, onReview }) {
+export default function Comparison({ rows, filters, onOpen, onReview }) {
   const { search, setSearch, brand, setBrand, pos, setPos, active, setActive, check, setCheck, sort, setSort } = filters
   const narrow = useNarrow()
-  const rows = useMemo(() => all.map((r) => withOffers(r, offers, rules)), [all, offers, rules])  // our price after the ticked discounts
   const brands = useMemo(() => [...new Set(rows.map((r) => r.brand).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [rows])
   // everything but the position filter, so each position shows how many it would list
   const base = rows.filter((r) => (!brand || r.brand === brand) && (!active || r.views || r.orders)
@@ -101,7 +100,6 @@ export default function Comparison({ rows: all, rules, offers, setOffers, filter
         <Chips value={pos} onChange={setPos} options={[
           { value: '', label: `All ${num(scope.length)}` }, { value: 'dearer', label: `We cost more ${num(count('dearer'))}` }, { value: 'cheaper', label: `We cost less ${num(count('cheaper'))}` },
           { value: 'same', label: `Same price ${num(count('same'))}` }, { value: 'no_data', label: `No competitor price ${num(count('no_data'))}` }]} />
-        <OfferChecks value={offers} onChange={setOffers} rules={rules} />
         <div className="pi-filter-row">
           <Search value={search} onChange={setSearch} placeholder="Search a product, brand or product id…" />
           <select className="field" value={brand} onChange={(e) => setBrand(e.target.value)} aria-label="Brand"><option value="">All brands</option>{brands.map((b) => <option key={b} value={b}>{b}</option>)}</select>

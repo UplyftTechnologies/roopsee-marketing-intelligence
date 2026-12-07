@@ -9,7 +9,7 @@ import Log from './prices/Log'
 import Review from './prices/Review'
 import Shoppers from './prices/Shoppers'
 import StatusBar from './prices/StatusBar'
-import { ALL_OFFERS, OneCtx, SITES, outcomeLines } from './prices/common'
+import { ALL_OFFERS, OfferChecks, OneCtx, offersParam, SITES, outcomeLines } from './prices/common'
 import './Prices.css'
 
 /** Price intelligence: our catalogue against the live regular prices on Nykaa, Tira and Purplle. Backend: mi/prices.py, mi/price_sites.py
@@ -52,7 +52,10 @@ export default function Prices() {
   const [stRev, setStRev] = useState(0)   // the run's progress
   const [rev, setRev] = useState(0)       // the numbers (comparison, analysis, log)
   const st = useApi('/prices/status', { rev: stRev + rev }, { scoped: false })
-  const cmp = useApi('/prices/compare', { rev })
+  const offerKey = offersParam(offers)  // sent to every screen that shows our price
+  const cmp = useApi('/prices/compare', { rev, offers: offerKey })
+  const [rules, setRules] = useState(null)  // the discount rules, kept while the numbers reload so the check boxes stay put
+  useEffect(() => { if (cmp.data?.offer_rules) setRules(cmp.data.offer_rules) }, [cmp.data])
   const products = useMemo(() => new Map((cmp.data?.rows || []).map((r) => [r.product_id, r])), [cmp.data])
   const job = st.data?.job
   const running = !!job?.running
@@ -122,6 +125,7 @@ export default function Prices() {
   return (
     <OneCtx.Provider value={{ job, starting, refresh: refreshOne, disabled: !st.data || st.data.needs_pull || running || !!starting || waiting != null }}>
       <Loading state={st}>{(d) => <StatusBar st={d} onChange={() => setRev((x) => x + 1)} onReview={openReview} />}</Loading>
+      {rules && ['compare', 'analysis', 'review'].includes(tab) && <div className="card pi-offerbox"><OfferChecks value={offers} onChange={setOffers} rules={rules} /></div>}
       <nav className="pi-tabs" aria-label="Price intelligence view">
         {tabs.map(([key, label, count]) => (
           <button type="button" key={key} className={tab === key ? 'on' : ''} aria-current={tab === key ? 'page' : undefined} onClick={() => openTab(key)}>
@@ -129,12 +133,12 @@ export default function Prices() {
           </button>
         ))}
       </nav>
-      {tab === 'compare' && <Loading state={cmp}>{(d) => <Comparison rows={d.rows} rules={d.offer_rules} offers={offers} setOffers={setOffers} filters={filters} onOpen={setHistId} onReview={openReview} />}</Loading>}
-      {tab === 'analysis' && <Analysis rev={rev} onOpen={setHistId} onPosition={showPosition} />}
-      {tab === 'review' && <Review key={reviewTarget?.at || 'review'} target={reviewTarget} shared={shared} products={products} onChange={() => setRev((x) => x + 1)} />}
+      {tab === 'compare' && <Loading state={cmp}>{(d) => <Comparison rows={d.rows} filters={filters} onOpen={setHistId} onReview={openReview} />}</Loading>}
+      {tab === 'analysis' && <Analysis rev={rev} offers={offerKey} onOpen={setHistId} onPosition={showPosition} />}
+      {tab === 'review' && <Review key={reviewTarget?.at || 'review'} offers={offerKey} target={reviewTarget} shared={shared} products={products} onChange={() => setRev((x) => x + 1)} />}
       {tab === 'log' && <Log rev={rev} />}
       {tab === 'shoppers' && <Shoppers rev={rev} productId={shopId} setProductId={setShopId} />}
-      {hist && <History product={hist} rules={cmp.data?.offer_rules} offers={offers} rev={rev} onClose={closeHist} onFix={openReview} onShoppers={showShoppers} />}
+      {hist && <History product={hist} rules={rules} offers={offers} rev={rev} onClose={closeHist} onFix={openReview} onShoppers={showShoppers} />}
       {toast && <Toast toast={toast} onClose={closeToast} onOpen={(id) => { setToast(null); setHistId(id) }} />}
     </OneCtx.Provider>
   )

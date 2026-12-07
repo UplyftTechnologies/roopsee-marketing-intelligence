@@ -49,28 +49,46 @@ export function ToneLegend() {
   )
 }
 
-/* ---------- Roopsee discounts: what a customer pays after New 15, the app and paying online, stacked in checkout order ---------- */
-export const OFFERS = [['new15', 'New 15'], ['online', 'Online Discount'], ['app', 'App Discount']]
-export const ALL_OFFERS = { new15: true, online: true, app: true }
-const OFFER_ORDER = [['new15', 'new15_percent'], ['app', 'app_percent'], ['online', 'online_percent']]  // the order checkout takes them (mi/products.py offer_prices)
+/* ---------- Roopsee offers: what a customer pays for one unit after the ticked offers, in the discount simulator's order ---------- */
+// cart coupon (the best of the ticked ones) → delivery and platform fees → pay online → app. Keep in step with mi/products.py checkout_price().
+export const OFFERS = [['new15', 'New 15'], ['glo10', 'GLO10'], ['flat150', 'FLAT150'], ['flat300', 'FLAT300'], ['flat500', 'FLAT500'], ['fees', 'Delivery + platform fees'], ['online', 'Online Discount'], ['app', 'App Discount']]
+export const ALL_OFFERS = { new15: true, online: true, app: true }  // on by default; the returning-customer coupons and the fees are opt-in
+/** The ticked offers as the `offers` value the server takes, e.g. 'new15,app'. */
+export const offersParam = (sel) => OFFERS.filter(([k]) => sel?.[k]).map(([k]) => k).join(',') || 'none'
 const cut = (paise, percent) => Math.floor((paise * percent + 5000) / 10000) * 100  // a discount rounded half-up to a whole rupee
-/** Whether a discount can apply to this regular price: New 15 needs a minimum order. */
-export const offerApplies = (price, key, rules) => !!rules && price != null && !(key === 'new15' && price < rules.new15_min_subtotal)
-/** Our regular price after the ticked discounts. */
+const couponOf = (key, rules) => rules?.coupons?.find((c) => c.code.toLowerCase() === key)
+/** Whether an offer can apply to this regular price: a coupon needs its cart range, the app discount its minimum. */
+export const offerApplies = (price, key, rules) => {
+  if (!rules || price == null) return !!rules
+  const c = couponOf(key, rules)
+  if (c) return price >= c.minimum && (c.maximum == null || price < c.maximum)
+  return key !== 'app' || price >= rules.app_minimum
+}
+/** Our regular price after the ticked offers. */
 export const offerPrice = (price, sel, rules) => {
   if (price == null || !rules) return price
-  let p = Math.round(price * 100)
-  for (const [key, rule] of OFFER_ORDER) if (sel?.[key] && offerApplies(price, key, rules)) p -= cut(p, rules[rule])
-  return p / 100
+  const selling = Math.round(price * 100)
+  let coupon = null, off = 0
+  for (const c of rules.coupons) {
+    const key = c.code.toLowerCase()
+    if (!sel?.[key] || !offerApplies(price, key, rules)) continue
+    const amount = Math.min(c.flat != null ? c.flat * 100 : cut(selling, c.percent), selling)
+    if (amount > off) { coupon = c.code; off = amount }
+  }
+  const after = selling - off
+  const fees = sel?.fees && after < rules.fees.below * 100 && coupon !== 'GLO10' ? (rules.fees.delivery + rules.fees.platform) * 100 : 0
+  const online = sel?.online ? cut(after + fees, rules.online_percent) : 0
+  const app = sel?.app && offerApplies(price, 'app', rules) ? cut(after + fees - online, rules.app_percent) : 0
+  return (after + fees - online - app) / 100
 }
-/** The row as if Roopsee charged the discounted price: gap, cheapest, position and discount are worked out again against it. */
+/** The row as if Roopsee charged (the pop-up uses this to change the ticked discounts for one product) the discounted price: gap, cheapest, position and discount are worked out again against it. */
 export const withOffers = (row, sel, rules) => {
-  const ours = offerPrice(row.our_price, sel, rules)
-  if (!rules || ours === row.our_price) return row
+  if (!rules) return row
+  const ours = offerPrice(row.regular_price ?? row.our_price, sel, rules)  // the server's our_price already has the page's discounts: start from the regular price
   const gap = (theirs) => (ours && theirs ? Math.round((ours / theirs - 1) * 1e4) / 1e4 : null)
   const sites = Object.fromEntries(Object.entries(row.sites).map(([k, v]) => [k, v.price ? { ...v, gap: gap(v.price) } : v]))
   const g = gap(row.cheapest_price)
-  return { ...row, our_price: ours, regular_price: row.our_price, our_discount: row.our_mrp ? Math.round((1 - ours / row.our_mrp) * 1e4) / 1e4 : row.our_discount, sites, gap: g,
+  return { ...row, our_price: ours, regular_price: row.regular_price ?? row.our_price, our_discount: row.our_mrp ? Math.round((1 - ours / row.our_mrp) * 1e4) / 1e4 : row.our_discount, sites, gap: g,
     position: g == null ? 'no_data' : g > 0.01 ? 'dearer' : g < -0.01 ? 'cheaper' : 'same', saving_needed: g > 0 ? Math.round((ours - row.cheapest_price) * 100) / 100 : 0 }
 }
 /** Check boxes for the discounts; a box that cannot apply to the product (or to any, when `price` is null) is shown unavailable. */
@@ -82,7 +100,7 @@ export function OfferChecks({ value, onChange, rules, price, label = 'Roopsee pr
       {OFFERS.map(([k, text]) => {
         const ok = price == null || offerApplies(price, k, rules)
         return (
-          <label key={k} className="pi-toggle" title={ok ? undefined : `Needs an order of ₹${rules.new15_min_subtotal} or more`}>
+          <label key={k} className="pi-toggle" title={ok ? undefined : 'Not available at this price'}>
             <input type="checkbox" checked={!!value[k] && ok} disabled={!ok} onChange={(e) => onChange({ ...value, [k]: e.target.checked })} /> {text}
           </label>
         )

@@ -6,7 +6,7 @@ import duckdb
 
 from mi import core, extract
 from mi.db import init_raw
-from mi.products import TEST_PRODUCT_ID, offer_prices, products_catalogue
+from mi.products import TEST_PRODUCT_ID, checkout_price, offer_prices, products_catalogue
 
 
 class OfferPrices(unittest.TestCase):
@@ -14,57 +14,51 @@ class OfferPrices(unittest.TestCase):
         prices = offer_prices(625, 500)
         self.assertEqual(prices["off_mrp"], 0.2)
         self.assertIs(prices["new15_eligible"], True)
-        self.assertEqual(prices["new15_price"], 425)
-        self.assertEqual(prices["pay_online_price"], 404)
-        self.assertEqual(prices["app_price"], 363)
-        self.assertEqual(prices["coupon_discounts"], {"NEW15": 75, "GLO10": 50, "APP10": 43})
+        self.assertEqual(prices["new15_price"], 425)       # 500 - 75
+        self.assertEqual(prices["pay_online_price"], 404)  # 425 - 21 (5% = 21.25)
+        self.assertEqual(prices["app_price"], 364)         # 404 - 40 (10% = 40.4)
+        self.assertEqual(prices["coupon_discounts"], {"NEW15": 75, "GLO10": 50, "APP10": 40})
 
-    def test_new15_minimum_is_inclusive(self):
+    def test_new15_and_app_minimums_are_inclusive(self):
         below = offer_prices(400, 298.99)
         self.assertIs(below["new15_eligible"], False)
         self.assertIsNone(below["new15_price"])
-        self.assertEqual(below["pay_online_price"], 283.99)
-        self.assertEqual(below["app_price"], 255.99)
-        self.assertEqual(below["coupon_discounts"], {"APP10": 30})
+        self.assertEqual(below["pay_online_price"], 283.99)  # 298.99 - 15 (5% = 14.95, rounded to a rupee)
+        self.assertEqual(below["app_price"], 283.99)         # the app discount needs a cart of ₹299
+        self.assertEqual(below["coupon_discounts"], {})
 
         at = offer_prices(400, 299)
         self.assertIs(at["new15_eligible"], True)
         self.assertEqual(at["new15_price"], 254)
         self.assertEqual(at["pay_online_price"], 241)
-        self.assertEqual(at["app_price"], 218)
-        self.assertEqual(at["coupon_discounts"], {"NEW15": 45, "APP10": 25})
+        self.assertEqual(at["app_price"], 217)
+        self.assertEqual(at["coupon_discounts"], {"NEW15": 45, "APP10": 24})
 
-    def test_returning_coupon_boundaries_and_overlap(self):
-        returning_codes = {"GLO10", "GLO15", "FLAT300", "FLAT500"}
+    def test_returning_coupon_boundaries(self):
+        returning = {"GLO10", "FLAT150", "FLAT300", "FLAT500"}
         for price, expected in [
-            (499.99, {}),
-            (500, {"GLO10": 50}),
-            (998.99, {"GLO10": 100}),
-            (999, {"GLO10": 100, "FLAT300": 300}),
-            (999.99, {"GLO10": 100, "FLAT300": 300}),
-            (1000, {"GLO15": 150, "FLAT300": 300}),
-            (1498.99, {"GLO15": 225, "FLAT300": 300}),
-            (1499, {"GLO15": 225, "FLAT300": 300, "FLAT500": 500}),
-            (1499.99, {"GLO15": 225, "FLAT300": 300, "FLAT500": 500}),
-            (1500, {"GLO15": 225, "FLAT500": 500}),
+            (299, {}),
+            (299.01, {"GLO10": 30}),
+            (997.99, {"GLO10": 100}),
+            (998, {}),
+            (999, {"FLAT150": 150}),
+            (1498.99, {"FLAT150": 150}),
+            (1499, {"FLAT300": 300}),
+            (1998.99, {"FLAT300": 300}),
+            (1999, {"FLAT500": 500}),
         ]:
             with self.subTest(price=price):
-                discounts = offer_prices(2000, price)["coupon_discounts"]
-                self.assertEqual({code: discounts[code] for code in returning_codes & discounts.keys()}, expected)
+                discounts = offer_prices(2500, price)["coupon_discounts"]
+                self.assertEqual({code: discounts[code] for code in returning & discounts.keys()}, expected)
 
-    def test_brand_coupons_require_the_qualifying_brand_and_subtotal(self):
-        brands = {
-            "HARU10": "Haruharu", "TFS10": "THE FACE-SHOP", "MEDICUBE10": "Medicube",
-            "COSRX10": "cosrx", "AXISY10": "Axis Y",
-        }
-        for code, brand in brands.items():
-            with self.subTest(brand=brand):
-                below = offer_prices(2400, 1998.99, brand)["coupon_discounts"]
-                at = offer_prices(2400, 1999, brand)["coupon_discounts"]
-                self.assertFalse(brands.keys() & below.keys())
-                self.assertEqual(brands.keys() & at.keys(), {code})
-                self.assertEqual(at[code], 200)
-        self.assertFalse(brands.keys() & offer_prices(2400, 2200, "Other")["coupon_discounts"].keys())
+    def test_checkout_price_follows_the_simulator_order(self):
+        # 332: NEW15 50, fees 40 (282 is under 299), online 5% of 322 = 16, app 10% of 306 = 31
+        self.assertEqual(checkout_price(33200, {"new15", "fees", "online", "app"}),
+                         {"coupon": "NEW15", "coupon_discount": 5000, "fees": 4000, "online": 1600, "app": 3100, "final": 27500})
+        self.assertEqual(checkout_price(33200, set())["final"], 33200)
+        # one cart coupon: the best of those chosen; GLO10 never carries fees
+        self.assertEqual(checkout_price(99900, {"glo10", "flat150"})["coupon"], "FLAT150")
+        self.assertEqual(checkout_price(30000, {"glo10", "fees"})["fees"], 0)
 
     def test_missing_price_does_not_count_as_ineligible(self):
         prices = offer_prices(500, None)
@@ -98,9 +92,6 @@ class ProductsCatalogue(unittest.TestCase):
         self.assertEqual(set(rows), {"trial", "cream-50", "cream-100"})
         self.assertEqual((rows["cream-50"]["size"], rows["cream-100"]["size"]), ("50 ml", "100 ml"))
         self.assertEqual(rows["cream-50"]["image"], "https://example.com/cream.jpg")
-        self.assertEqual(rows["cream-50"]["app_price"], 363)
+        self.assertEqual(rows["cream-50"]["app_price"], 364)
         self.assertEqual(rows["cream-50"]["coupon_discounts"]["NEW15"], 75)
-        self.assertEqual({coupon["code"] for coupon in data["rules"]["coupons"]}, {
-            "NEW15", "GLO10", "GLO15", "FLAT300", "FLAT500", "APP10",
-            "HARU10", "TFS10", "MEDICUBE10", "COSRX10", "AXISY10",
-        })
+        self.assertEqual({coupon["code"] for coupon in data["rules"]["coupons"]}, {"NEW15", "GLO10", "FLAT150", "FLAT300", "FLAT500", "APP10"})

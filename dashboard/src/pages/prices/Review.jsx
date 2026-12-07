@@ -43,7 +43,7 @@ function Candidate({ r, c, status, disabled, act }) {
   )
 }
 
-export default function Review({ onChange, shared, target, products }) {
+export default function Review({ onChange, shared, target, products, offers }) {
   const [site, setSite] = usePersisted('prices.review.site', target?.site || '', !!target)
   const [status, setStatus] = usePersisted('prices.review.status', target?.status || 'review', !!target)
   const [search, setSearch] = usePersisted('prices.review.search', target?.productId || '', !!target)
@@ -53,7 +53,7 @@ export default function Review({ onChange, shared, target, products }) {
   const [busy, setBusy] = useState('')
   const [err, setErr] = useState('')
   const [saved, setSaved] = useState(null)
-  const s = useApi('/prices/review', { site: site || undefined, status, rev }, { scoped: false })
+  const s = useApi('/prices/review', { site: site || undefined, status, rev, offers }, { scoped: false })
   // arriving for a product without a price: it may be "not found", "rejected" or "matched", so look through them for it
   const hunting = useRef(!!target?.productId && target.status === 'none')
   useEffect(() => {

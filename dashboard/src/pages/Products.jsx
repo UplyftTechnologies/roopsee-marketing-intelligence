@@ -61,9 +61,9 @@ function CouponEligibility({ coupons, rules }) {
     <details className="products-rules">
       <summary>Offer rules and coupon eligibility</summary>
       <p className="muted">Rules as of <time dateTime={rules.effective_date}>{ruleDate.format(new Date(rules.effective_date))}</time>.
-        {' '}The headline prices are for one unit and exclude delivery fees, platform fees, and brand coupons.
-        {' '}Pay Online applies {rules.online_percent}% after any eligible NEW15 discount.
-        {' '}App Price applies APP10 before Pay Online. The APP10 column shows the amount used in App Price.
+        {' '}The headline prices are for one unit and exclude delivery and platform fees (₹{rules.fees.delivery} + ₹{rules.fees.platform} under ₹{rules.fees.below}).
+        {' '}They are for a new customer on the app: NEW15 when the price allows it, then Pay Online ({rules.online_percent}% of what is left), then App Price (APP10 on what is left after Pay Online, from ₹{rules.app_minimum}).
+        {' '}The APP10 column shows the amount used in App Price. Flat coupons take a fixed amount off the selling price.
         {' '}Apply one cart coupon per order.</p>
       {coupons.length > 0 && <ul>
         {coupons.map(({ code, audience, brand, minimum, maximum, percent, flat }) => (

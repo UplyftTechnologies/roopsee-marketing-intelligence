@@ -583,7 +583,7 @@ def prices_runs(limit: int = 20):
 
 # ---------------------------------------------------------------- API: review queue
 @app.get("/api/prices/review")
-def prices_review(site: str | None = None, status: str = "review"):
+def prices_review(site: str | None = None, status: str = "review", offers: str | None = None):
     if status not in ("review", "none", "rejected", "matched"):
         raise HTTPException(400, "status must be review, none, rejected or matched")
     prods = {p["product_id"]: p for p in price_catalogue()}
@@ -592,7 +592,7 @@ def prices_review(site: str | None = None, status: str = "review"):
         if m["status"] != status or (site and s != site) or pid not in prods:
             continue
         p = prods[pid]
-        out.append({"product_id": pid, "site": s, "site_label": P.LABEL[s], "name": p["name"], "brand": p["brand"], "size": p["size"], "our_price": p["price"],
+        out.append({"product_id": pid, "site": s, "site_label": P.LABEL[s], "name": p["name"], "brand": p["brand"], "size": p["size"], "our_price": _our_price(p["price"], _offers(offers)),
                     "url": m["url"], "method": m["method"], "confidence": m["confidence"], "matched_name": m["matched_name"], "candidates": m["candidates"],
                     "version": m.get("remote_version") or 0, "updated_by": m.get("updated_by")})
     return {"rows": out}
@@ -779,8 +779,24 @@ def _position(gap):
     return "dearer" if gap > 0.01 else "cheaper" if gap < -0.01 else "same"
 
 
-def _rows(d_from=None, d_to=None, include_excluded=False) -> list[dict]:
+def _offers(offers: str | None) -> set:
+    """The Roopsee offers to count in our price, from a query value like "new15,online,app" (none when absent)."""
+    from .products import OFFER_KEYS  # here, not at the top: products imports this module
+    return {x for x in (offers or "").split(",") if x in OFFER_KEYS}
+
+
+def _our_price(price, offers: set):
+    """Our regular price after the chosen offers: the simulator's order (see products.checkout_price)."""
+    if not price or not offers:
+        return price
+    from .products import _paise, checkout_price
+    p = _paise(price)
+    return price if p is None else checkout_price(p, offers)["final"] / 100
+
+
+def _rows(d_from=None, d_to=None, include_excluded=False, offers: str | None = None) -> list[dict]:
     prods = price_catalogue()
+    chosen = _offers(offers)
     latest = {}
     if _have("price_snapshots"):
         for r in q(LATEST):
@@ -790,12 +806,12 @@ def _rows(d_from=None, d_to=None, include_excluded=False) -> list[dict]:
     matches = _matches() if _have("price_matches") else {}
     out = []
     for p in prods:
-        ours, mrp = p["price"], p["mrp"]
+        ours, mrp = _our_price(p["price"], chosen), p["mrp"]
         sites = {s: _cell(matches.get((p["product_id"], s)), (latest.get(p["product_id"]) or {}).get(s), ours) for s in P.SITES}
         priced = {s: v["price"] for s, v in sites.items() if v.get("price")}
         cheapest = min(priced, key=priced.get) if priced else None
         gap = round(ours / priced[cheapest] - 1, 4) if ours and cheapest else None
-        out.append({**{k: p[k] for k in ("product_id", "name", "brand", "category", "type", "size", "image")}, "our_price": ours, "our_mrp": mrp,
+        out.append({**{k: p[k] for k in ("product_id", "name", "brand", "category", "type", "size", "image")}, "our_price": ours, "regular_price": p["price"], "our_mrp": mrp,
                     "our_discount": round(1 - ours / mrp, 4) if ours and mrp else None, "sites": sites, "cheapest_site": cheapest,
                     "cheapest_price": priced.get(cheapest) if cheapest else None, "gap": gap, "position": _position(gap),
                     "saving_needed": round(ours - priced[cheapest], 2) if cheapest and gap and gap > 0 else 0, "lowest": lowest.get(p["product_id"]),
@@ -804,11 +820,10 @@ def _rows(d_from=None, d_to=None, include_excluded=False) -> list[dict]:
 
 
 @app.get("/api/prices/compare")
-def prices_compare(date_from: str | None = None, date_to: str | None = None, include_excluded: bool = False):
+def prices_compare(date_from: str | None = None, date_to: str | None = None, include_excluded: bool = False, offers: str | None = None):
     """One row per catalogue product: our price, each site's latest regular price, the cheapest, our gap, and our own demand in the dates."""
     from .products import OFFER_RULES  # here, not at the top: products imports this module
-    rules = {k: OFFER_RULES[k] for k in ("new15_percent", "new15_min_subtotal", "app_percent", "online_percent")}  # the discounts the dashboard can apply to our price
-    return {"rows": _rows(date_from, date_to, include_excluded), "sites": [{"key": s, "label": P.LABEL[s]} for s in P.SITES], "offer_rules": rules}
+    return {"rows": _rows(date_from, date_to, include_excluded, offers), "sites": [{"key": s, "label": P.LABEL[s]} for s in P.SITES], "offer_rules": OFFER_RULES}
 
 
 def _med(v):
@@ -820,8 +835,8 @@ def _med(v):
 
 
 @app.get("/api/prices/analysis")
-def prices_analysis(date_from: str | None = None, date_to: str | None = None, include_excluded: bool = False):
-    rows = _rows(date_from, date_to, include_excluded)
+def prices_analysis(date_from: str | None = None, date_to: str | None = None, include_excluded: bool = False, offers: str | None = None):
+    rows = _rows(date_from, date_to, include_excluded, offers)
     compared = [r for r in rows if r["gap"] is not None]
     k = {"products": len(rows), "compared": len(compared), "cheaper": sum(r["position"] == "cheaper" for r in compared), "same": sum(r["position"] == "same" for r in compared),
          "dearer": sum(r["position"] == "dearer" for r in compared), "dearer_10": sum(1 for r in compared if r["gap"] > 0.10), "median_gap": _med([r["gap"] for r in compared])}

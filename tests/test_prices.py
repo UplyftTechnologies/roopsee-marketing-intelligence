@@ -396,7 +396,15 @@ if __name__ == "__main__":
 
 
 class CompareOfferRules(unittest.TestCase):
-    def test_compare_sends_the_discount_rules(self):
+    def test_compare_sends_the_offer_rules(self):
         with mock.patch.object(R, "_rows", return_value=[]):
             rules = R.prices_compare()["offer_rules"]
-        self.assertEqual(rules, {"new15_percent": 15, "new15_min_subtotal": 299, "app_percent": 10, "online_percent": 5})
+        self.assertEqual({c["code"] for c in rules["coupons"]}, {"NEW15", "GLO10", "FLAT150", "FLAT300", "FLAT500", "APP10"})
+        self.assertEqual((rules["online_percent"], rules["app_percent"], rules["fees"]["below"]), (5, 10, 299))
+
+    def test_our_price_after_the_chosen_offers(self):
+        self.assertEqual(R._our_price(332.0, R._offers("none")), 332.0)
+        self.assertEqual(R._our_price(332.0, R._offers("new15,online,app")), 241.0)  # 282, online 5% = 14 -> 268, app 10% = 27 -> 241
+        self.assertEqual(R._our_price(332.0, R._offers("new15,fees,online,app")), 275.0)
+        self.assertEqual(R._our_price(250.0, R._offers("new15")), 250.0)                    # under the New 15 minimum
+        self.assertEqual(R._our_price(1200.0, R._offers("flat150")), 1050.0)

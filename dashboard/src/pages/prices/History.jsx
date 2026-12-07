@@ -158,13 +158,13 @@ export default function History({ product: regular, rules, offers: pageOffers, r
           )}
           <button type="button" className="pi-iconbtn pi-close" onClick={onClose} aria-label="Close" title="Close"><Icon name="close" size={16} /></button>
         </div>
-        {rulesOn && <OfferChecks value={offers} onChange={setOffers} rules={rules} price={regular.our_price} label="Compare Roopsee price after" />}
+        {rulesOn && <OfferChecks value={offers} onChange={setOffers} rules={rules} price={regular.regular_price ?? regular.our_price} label="Compare Roopsee price after" />}
         {then && <Then then={then} />}
         <div className="pi-shopcards">
           <div className={`pi-shopcard${toneClass(product.our_price, rowPrices(product))}`} title={toneText(product.our_price, rowPrices(product)) || undefined}>
             <div className="pi-shopcard-head"><i style={{ background: 'var(--text-primary)' }} /><b>Roopsee</b>{toneClass(product.our_price, rowPrices(product)) === ' tone-green' && <span className="badge pi-low tone-green">Cheapest</span>}</div>
             <div className="pi-shopcard-price">{inr(product.our_price)}{product.our_mrp > product.our_price && <span className="pi-sub"><s>{inr(product.our_mrp)}</s> {pct(product.our_discount, 0)} off</span>}</div>
-            {product.regular_price != null && <span className="pi-sub">Regular price {inr(product.regular_price)}</span>}
+            {product.regular_price != null && product.regular_price !== product.our_price && <span className="pi-sub">Regular price {inr(product.regular_price)}</span>}
             <span className="pi-sub">{num(product.views)} views · {num(product.orders)} orders in the report dates</span>
           </div>
           {SITES.map(([k, label]) => <ShopCard key={k} product={product} site={k} label={label} onFix={onFix} readOnly={readOnly} />)}

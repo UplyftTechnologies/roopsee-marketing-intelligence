@@ -36,8 +36,8 @@ function Split({ values, onPick }) {
 const LISTS = [{ value: 'risk', label: 'Revenue at risk' }, { value: 'sensitive', label: 'Price-sensitive' }, { value: 'changes', label: 'What changed' }]
 const GROUPS = [{ value: 'brand', label: 'By brand' }, { value: 'category', label: 'By category' }]
 
-export default function Analysis({ rev, onOpen, onPosition }) {
-  const s = useApi('/prices/analysis', { rev })
+export default function Analysis({ rev, offers, onOpen, onPosition }) {
+  const s = useApi('/prices/analysis', { rev, offers })
   const [list, setList] = usePersisted('prices.analysis.list', 'risk')
   const [group, setGroup] = usePersisted('prices.analysis.group', 'brand')
   const open = (r) => onOpen(r.product_id)
