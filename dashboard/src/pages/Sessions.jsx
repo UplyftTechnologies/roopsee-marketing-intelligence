@@ -45,11 +45,11 @@ export default function Sessions() {
   const pre = f.prefill || {}
   // filters are remembered while you open a session / person and come back; a drill-down from another tab starts fresh
   const sh = pre.share || null  // opened from a shared link
-  const fresh = Boolean(pre.search || pre.channel || pre.ad || pre.adset || pre.campaign_id || pre.landing_product || pre.ad_match || pre.region || pre.city || pre.delivery_state || pre.delivery_city || pre.pincode || pre.has || pre.pain || sh)
+  const fresh = Boolean(pre.search || pre.channel || pre.ad || pre.adset || pre.campaign_id || pre.landing_product || pre.ad_match || pre.region || pre.city || pre.delivery_state || pre.delivery_city || pre.pincode || pre.has || pre.lacks || pre.pain || pre.flow || sh)
   const [search, setSearch] = usePersisted('sessions.search', sh?.search ?? (pre.search || ''), fresh)
   const [channel, setChannel] = usePersisted('sessions.channel', sh?.channel ?? (pre.channel || 'All'), fresh)
   const [has, setHas] = usePersisted('sessions.has', sh?.has ?? pre.has ?? [], fresh)
-  const [lacks, setLacks] = usePersisted('sessions.lacks', sh?.lacks ?? [], fresh)
+  const [lacks, setLacks] = usePersisted('sessions.lacks', sh?.lacks ?? pre.lacks ?? [], fresh)
   const [match, setMatch] = usePersisted('sessions.match2', sh?.match ?? 'all', fresh)
   const [only, setOnly] = usePersisted('sessions.only', sh?.only ?? 'counted', fresh)
   const [pincode, setPincode] = usePersisted('sessions.pincode', sh?.pincode ?? pre.pincode ?? '', fresh)
@@ -65,6 +65,8 @@ export default function Sessions() {
   const [adMatch, setAdMatch] = usePersisted('sessions.ad_match', sh?.adMatch ?? pre.ad_match ?? '', fresh)
   const [pain, setPain] = usePersisted('sessions.pain', sh?.pain ?? pre.pain ?? null, fresh)  // a number clicked on Pain points
   const painKey = pain ? JSON.stringify(pain) : undefined
+  const [flow, setFlow] = usePersisted('sessions.flow', sh?.flow ?? pre.flow ?? null, fresh)  // a line clicked on the Funnel's purchase flow
+  const flowKey = flow ? JSON.stringify(flow) : undefined
   const adList = useApi('/sessions/ads')
   const evNames = useApi('/events/names', {}, { scoped: false })
   const [sort, setSort] = usePersisted('sessions.sort', sh?.sort ?? { key: 'started_at', dir: 'desc' }, fresh)
@@ -77,20 +79,21 @@ export default function Sessions() {
   const counts = useApi('/sessions/counts')
   const filters = {
     search, channel: channel === 'All' ? undefined : channel, has: has.join(',') || undefined, lacks: lacks.join(',') || undefined, match,
-    only_excluded: only === 'excluded' || undefined, pincode: pins || undefined, event: event.trim() || undefined, ad: ad || undefined, adset: adset || undefined, campaign_id: campaignId || undefined, landing_product: landing || undefined, ad_match: adMatch || undefined, region: region || undefined, city: city || undefined, delivery_state: dState || undefined, delivery_city: dCity || undefined, pain: painKey, sort: sort.key, direction: sort.dir, limit,
+    only_excluded: only === 'excluded' || undefined, pincode: pins || undefined, event: event.trim() || undefined, ad: ad || undefined, adset: adset || undefined, campaign_id: campaignId || undefined, landing_product: landing || undefined, ad_match: adMatch || undefined, region: region || undefined, city: city || undefined, delivery_state: dState || undefined, delivery_city: dCity || undefined, pain: painKey, flow: flowKey, sort: sort.key, direction: sort.dir, limit,
   }
   const [offset, setOffset] = usePageOffset('sessions', [filters, f.from, f.to, f.includeExcluded, f.deviceType])
   const s = useApi('/sessions', { ...filters, offset })
-  useEffect(() => { setSel(new Set()) }, [painKey, search, channel, has, lacks, match, only, pins, event, ad, adset, campaignId, landing, adMatch, region, city, dState, dCity, sort, limit, f.from, f.to, f.includeExcluded, f.deviceType])
+  useEffect(() => { setSel(new Set()) }, [painKey, flowKey, search, channel, has, lacks, match, only, pins, event, ad, adset, campaignId, landing, adMatch, region, city, dState, dCity, sort, limit, f.from, f.to, f.includeExcluded, f.deviceType])
   const activePreset = PRESETS.find(([, , h, l, m]) => same(h, has) && same(l, lacks) && (h.length < 2 || m === match))?.[0]
   const stateOf = (k) => (has.includes(k) ? 'did' : lacks.includes(k) ? 'not' : 'any')
   const setFlag = (k, st) => {
     setHas((h) => (st === 'did' ? [...h.filter((x) => x !== k), k] : h.filter((x) => x !== k)))
     setLacks((l) => (st === 'not' ? [...l.filter((x) => x !== k), k] : l.filter((x) => x !== k)))
   }
-  const clearAll = () => { setPain(null); setHas([]); setLacks([]); setMatch('all'); setPincode(''); setEvent(''); setAd(''); setAdset(''); setCampaignId(''); setLanding(''); setAdMatch(''); setRegion(''); setCity(''); setDState(''); setDCity(''); setChannel('All'); setSearch(''); setOnly('counted') }
+  const clearAll = () => { setFlow(null); setPain(null); setHas([]); setLacks([]); setMatch('all'); setPincode(''); setEvent(''); setAd(''); setAdset(''); setCampaignId(''); setLanding(''); setAdMatch(''); setRegion(''); setCity(''); setDState(''); setDCity(''); setChannel('All'); setSearch(''); setOnly('counted') }
   const painTitle = s.data?.pain_title || 'a pain point'
   const activeChips = [
+    ...(flow ? [{ id: 'flow', text: `Funnel: ${flow.title}`, off: () => setFlow(null) }] : []),
     ...(pain ? [{ id: 'pain', text: `Pain point: ${painTitle}`, off: () => setPain(null) }] : []),
     ...has.map((k) => ({ id: `d-${k}`, text: `Did: ${LABEL[k]}`, off: () => setFlag(k, 'any') })),
     ...lacks.map((k) => ({ id: `n-${k}`, text: `Did not: ${LABEL[k]}`, off: () => setFlag(k, 'any') })),
@@ -114,6 +117,13 @@ export default function Sessions() {
 
   return (
     <>
+      {flow && (
+        <div className="banner pain-banner" role="status">
+          <button type="button" className="btn small" onClick={() => f.go('funnel')}>← Back to Funnel</button>
+          <span>Showing <b>{flow.title}</b>{s.data ? ` (${num(s.data.total)})` : ''}, in the dates at the top.</span>
+          <button type="button" className="btn small" onClick={() => setFlow(null)}>Show all sessions</button>
+        </div>
+      )}
       {pain && (
         <div className="banner pain-banner" role="status">
           <button type="button" className="btn small" onClick={() => f.go('painpoints', {}, f.prefill?.painBack || 0)}>← Back to Pain points</button>
@@ -128,7 +138,7 @@ export default function Sessions() {
           Session filters{nFilters ? ` · ${nFilters}` : ''} {panel ? '▴' : '▾'}
         </button>
         {(nFilters > 0 || search) && <button type="button" className="btn" onClick={clearAll}>Clear all</button>}
-        <ShareLink tab="sessions" state={{ search, channel, has, lacks, match, only, pincode, event, ad, adset, campaignId, landing, adMatch, region, city, dState, dCity, pain, sort }} />
+        <ShareLink tab="sessions" state={{ search, channel, has, lacks, match, only, pincode, event, ad, adset, campaignId, landing, adMatch, region, city, dState, dCity, pain, flow, sort }} />
       </div>
       <div className="chip-row" role="group" aria-label="Quick views">
         <span className="muted" style={{ fontSize: 12 }}>Quick views</span>

@@ -65,7 +65,7 @@ function AdPanel({ ad, metric, types, onClose }) {
 export default function MetaMap() {
   const [chosen, setMetric] = usePersisted('metamap.metric', 'purchases')
   const [across, setAcross] = usePersisted('metamap.x', 'spend')
-  const [scale, setScale] = usePersisted('metamap.scale', 'log')
+  const [scale, setScale] = usePersisted('metamap.axisScale', 'linear')
   const [minSpend, setMinSpend] = usePersisted('metamap.minspend', '')
   const [minimum, setMinimum] = usePersisted('metamap.minimum', {})  // per kind of sample; empty = the usual one
   const [campaigns, setCampaigns] = usePersisted('metamap.campaigns', [])

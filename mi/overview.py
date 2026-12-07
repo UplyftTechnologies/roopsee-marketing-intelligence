@@ -1,4 +1,5 @@
 """Overview, time series, funnel, report table and the plain-language insights."""
+import json
 from datetime import date, timedelta
 from fastapi import HTTPException
 
@@ -93,6 +94,129 @@ def funnel(date_from: str | None = None, date_to: str | None = None, include_exc
                  [date_from or "2000-01-01", date_to or "2999-12-31"])["n"]
     return {"actual_orders": actual, "stages": stages, "quiz": {k: r[k] for k in ("quiz_start", "quiz_done", "quiz_to_cart", "login")},
             "checkout_outcomes": outcomes, "payment_methods": methods, "abandoned": abandoned, "top_products": products}
+
+
+# ---------------------------------------------------------------- purchase flow: who goes on to the next step, and what the others do
+# (step, did the session reach it, when it first did)
+_STEPS = [("Sessions", "true", "s.started_at"),
+          ("Viewed a product", "s.f_product", "coalesce(t.product, s.started_at)"),
+          ("Added to cart", "s.f_cart", "coalesce(t.cart, s.started_at)"),
+          ("Reached checkout", "s.f_checkout", "coalesce(t.checkout, s.started_at)"),
+          ("Started payment", "s.f_pay", "coalesce(t.pay, s.started_at)"),
+          ("Placed an order", FLAG_ORDER, "coalesce(t.ordered, s.ended_at)")]
+
+# what an event says the person did; events that only record a click or a measurement are left out
+_ACTION = """CASE
+    WHEN e.event_key = 'product_view' THEN 'Viewed more products'
+    WHEN e.event_key = 'add_to_cart' THEN 'Added to cart'
+    WHEN e.event_key = 'view_cart' THEN 'Looked at the cart'
+    WHEN e.event_key = 'checkout_view' THEN 'Opened checkout'
+    WHEN e.event_key = 'pay_started' THEN 'Started payment'
+    WHEN e.event_key = 'payment_failed' THEN 'Payment failed or cancelled'
+    WHEN e.event_key = 'order_placed' THEN 'Placed an order'
+    WHEN e.event_key IN ('address', 'address_saved', 'checked_delivery_pincode', 'clicked_address_modal_open') THEN 'Entered delivery details'
+    WHEN e.event_key = 'login_prompt' THEN 'Was asked to log in'
+    WHEN e.event_key = 'login' THEN 'Logged in'
+    WHEN e.event_key = 'search' THEN 'Searched'
+    WHEN e.event_key = 'wishlist' THEN 'Added to wishlist'
+    WHEN e.event_key IN ('quiz_started', 'quiz_completed') OR (e.is_pageview AND e.page_type = 'quiz') THEN 'Did the skin quiz'
+    WHEN e.event_key = 'assistant' THEN 'Used the assistant'
+    WHEN e.is_pageview AND e.page_type = 'home' THEN 'Went to the home page'
+    WHEN e.is_pageview AND e.page_type = 'shop' THEN 'Browsed the shop'
+    WHEN e.is_pageview AND e.page_type = 'login' THEN 'Opened the login page'
+    WHEN e.is_pageview AND e.page_type = 'my_looks' THEN 'Opened My Looks'
+    END"""
+
+_PAGE = {"home": "Home page", "product": "A product page", "shop": "Shop / product list", "quiz": "Skin quiz", "checkout": "Checkout",
+         "order_confirm": "Order confirmation", "login": "Login page", "my_looks": "My Looks", "other": "Other page"}
+
+
+def _flow_base(i: int, w: str) -> str:
+    """The tables behind one pair of steps: b = sessions that reached the first, d = those that did not go on, acts / gacts = what each group did."""
+    (_, reached, at), (_, next_reached, next_at) = _STEPS[i], _STEPS[i + 1]
+    return f"""WITH t AS (SELECT session_id, min(ts) FILTER (WHERE event_key = 'product_view') AS product, min(ts) FILTER (WHERE event_key = 'add_to_cart') AS cart,
+                    min(ts) FILTER (WHERE event_key = 'checkout_view') AS checkout, min(ts) FILTER (WHERE event_key = 'pay_started') AS pay,
+                    min(ts) FILTER (WHERE event_key = 'order_placed') AS ordered FROM events_clean GROUP BY 1),
+        b AS (SELECT s.session_id, s.channel, CASE WHEN s.is_app THEN 'Android app' ELSE coalesce(s.device, 'Unknown') END AS device,
+                    coalesce(s.user_id, s.visitor_key) AS person, s.user_id, {at} AS step_ts, {next_at} AS next_ts, coalesce({next_reached}, false) AS went_on
+              FROM sessions s LEFT JOIN session_orders o ON o.session_id = s.session_id LEFT JOIN t ON t.session_id = s.session_id
+              WHERE {w} AND {reached}),
+        d AS (SELECT * FROM b WHERE NOT went_on),
+        acts AS (SELECT e.session_id, e.ts, e.id, {_ACTION} AS action FROM events_clean e JOIN d ON d.session_id = e.session_id
+                 WHERE NOT e.is_dup AND e.ts > d.step_ts),
+        gacts AS (SELECT e.session_id, e.ts, e.id, {_ACTION} AS action FROM events_clean e JOIN b ON b.session_id = e.session_id
+                  WHERE b.went_on AND NOT e.is_dup AND e.ts > b.step_ts AND e.ts < b.next_ts)"""  # what those who went on did on the way
+
+
+_CAME_BACK = """FROM d JOIN orders_clean oc ON oc.is_valid AND oc.ts > d.step_ts AND oc.ts <= d.step_ts + INTERVAL 7 DAY
+    AND oc.session_id IS DISTINCT FROM d.session_id AND (oc.user_id = d.user_id OR oc.visitor_id = d.person)"""  # ordered in another visit within 7 days
+
+
+def flow_condition(spec: str, date_from, date_to, include_excluded) -> tuple[str, list]:
+    """The Sessions filter behind a line of the purchase-flow card: spec = JSON {step, group: dropped|went, kind, value}.
+    kind: all, first (did `value` first), did (did it at all), none (did nothing), exit (visit ended on that page type), channel, device, back."""
+    try:
+        x = json.loads(spec)
+        i, group, kind, value = int(x["step"]), x["group"], x["kind"], str(x.get("value") or "")
+    except (ValueError, TypeError, KeyError):
+        raise HTTPException(400, "bad flow filter") from None
+    if not 0 <= i < len(_STEPS) - 1 or group not in ("dropped", "went"):
+        raise HTTPException(400, "bad flow filter")
+    pool = "d" if group == "dropped" else "(SELECT * FROM b WHERE went_on)"
+    acts = "acts" if group == "dropped" else "gacts"
+    picks = {
+        "all": (f"SELECT session_id FROM {pool}", []),
+        "first": (f"SELECT session_id FROM (SELECT session_id, arg_min(action, (ts, id)) AS action FROM {acts} WHERE action IS NOT NULL GROUP BY 1) WHERE action = ?", [value]),
+        "did": (f"SELECT session_id FROM {acts} WHERE action = ?", [value]),
+        "none": (f"SELECT session_id FROM {pool} WHERE session_id NOT IN (SELECT session_id FROM {acts} WHERE action IS NOT NULL)", []),
+        "exit": ("""SELECT session_id FROM (SELECT e.session_id, arg_max(e.page_type, (e.ts, e.id)) AS page FROM events_clean e JOIN d ON d.session_id = e.session_id
+                    WHERE NOT e.is_dup GROUP BY 1) WHERE page = ?""", [value]),
+        "channel": (f"SELECT session_id FROM {pool} WHERE channel = ?", [value]),
+        "device": (f"SELECT session_id FROM {pool} WHERE device = ?", [value]),
+        "back": (f"SELECT d.session_id {_CAME_BACK}", []),
+    }
+    if kind not in picks:
+        raise HTTPException(400, "bad flow filter")
+    w, a = sess_where(date_from, date_to, include_excluded)
+    sql, more = picks[kind]
+    return f"s.session_id IN ({_flow_base(i, w)} {sql})", [*a, *more]
+
+
+def _flow_step(i: int, w: str, a: list) -> dict:
+    """One pair of neighbouring steps: the sessions that reached the first, split by whether they also reached the second."""
+    name, next_name = _STEPS[i][0], _STEPS[i + 1][0]
+    base = _flow_base(i, w)
+    k = one(f"""{base} SELECT count(*) reached, count(*) FILTER (WHERE went_on) continued,
+        median(epoch(next_ts) - epoch(step_ts)) FILTER (WHERE went_on AND next_ts >= step_ts) AS median_s,
+        (SELECT count(DISTINCT session_id) FROM acts WHERE action IS NOT NULL) AS active,
+        (SELECT count(DISTINCT session_id) FROM gacts WHERE action IS NOT NULL) AS went_active,
+        (SELECT count(DISTINCT d.session_id) {_CAME_BACK}) AS came_back
+        FROM b""", a)
+    def doing(source):  # per action: sessions that did it first, and sessions that did it at all
+        return q(f"""{base}, did AS (SELECT action, count(DISTINCT session_id) AS did FROM {source} WHERE action IS NOT NULL GROUP BY 1),
+            first AS (SELECT action, count(*) AS next FROM (SELECT session_id, arg_min(action, (ts, id)) AS action FROM {source} WHERE action IS NOT NULL GROUP BY 1) GROUP BY 1)
+            SELECT did.action, coalesce(first.next, 0) AS next, did.did FROM did LEFT JOIN first ON first.action = did.action ORDER BY 2 DESC, 3 DESC, 1""", a)
+    actions, went_actions = doing("acts"), doing("gacts")
+    exits = q(f"""{base} SELECT page, count(*) sessions FROM (SELECT e.session_id, arg_max(e.page_type, (e.ts, e.id)) AS page
+        FROM events_clean e JOIN d ON d.session_id = e.session_id WHERE NOT e.is_dup GROUP BY 1) GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 5""", a)
+    split = {key: q(f"{base} SELECT {key} AS name, count(*) AS reached, count(*) FILTER (WHERE NOT went_on) AS dropped FROM b GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 6", a)
+             for key in ("channel", "device")}
+    dropped = k["reached"] - k["continued"]
+    return {"from": name, "to": next_name, "reached": k["reached"], "continued": k["continued"], "dropped": dropped, "median_s": k["median_s"],
+            "left": dropped - k["active"], "came_back": k["came_back"], "actions": actions,
+            "straight": k["continued"] - k["went_active"], "went_actions": went_actions,
+            "exits": [{"key": x["page"], "page": _PAGE.get(x["page"], "Other page"), "sessions": x["sessions"]} for x in exits],
+            "by_channel": split["channel"], "by_device": split["device"]}
+
+
+@app.get("/api/funnel/flow")
+def funnel_flow(date_from: str | None = None, date_to: str | None = None, include_excluded: bool = False, channel: str | None = None):
+    """Between each pair of purchase steps: how many went on, and what the rest did instead."""
+    w, a = sess_where(date_from, date_to, include_excluded)
+    if channel:
+        w += " AND s.channel = ?"
+        a.append(channel)
+    return {"steps": [_flow_step(i, w, a) for i in range(len(_STEPS) - 1)]}
 
 
 def _chg(cur, prev):

@@ -53,10 +53,9 @@ const SECTIONS = [
     ['Returning shoppers in Roop chats', 'Shoppers with two or more chats, grouped by account, or by browser (visitor id) when not logged in. A guest chat joins the account when exactly one account ever logged in on that browser.'],
   ]],
   ['Map', [
-    ['What the circles are', 'Blue: visits. Amber: visits that started a checkout. Green: orders. They are drawn on top of each other, all on one scale, so the green and amber circles sit inside the blue one. Click a circle or a state to list those visits.'],
-    ['Where visitors browse from', 'Visits, checkouts and orders of the same visits, placed by the visitor’s IP address (state and city). It is where they were, not where the order goes, and about one visit in eight has no IP location. Orders here are visits that ordered.'],
-    ['Where orders are delivered', 'Every valid order by its delivery address, the same orders as the Orders page. Visits and checkouts only exist for the few visitors who typed a pincode or saved an address, so they are a small part of the total. Pincode is always this view.'],
-    ['Not on the map', 'Places we could not find (no IP location, or a name that is not in the place list) are counted under the map, so the areas plus this line always equal the whole. Shading by a rate skips states with fewer than 30 visits.'],
+    ['What the map shows', 'Orders by delivery address: the same sales orders as the Orders page, from the orders table. The visitor’s IP address is not used. Each state or city name carries its order count. Click an area, a circle or a table row to list its orders.'],
+    ['What the circles are', 'Green: orders. Two more can be ticked on: amber (checkouts started) and blue (visits), which only cover the few visitors who typed a pincode or saved an address, so they are a small part of the total.'],
+    ['Not on the map', 'Orders whose address we could not place (a name that is not in the place list) are counted under the map, so the areas plus this line always equal the whole.'],
     ['Place data', 'State outlines, pincode centres and place-name centres come from public files stored in mi/geo_data (GeoNames, CC BY 4.0). Only India is drawn, from these outlines, so the map needs no internet. Outlines are simplified, for orientation only.'],
   ]],
   ['Choosing table columns', [
@@ -134,7 +133,7 @@ const SECTIONS = [
     ['Clicking a label', 'A label on a person’s page opens the users who carry it; a label, quiz state or source in the Users table narrows the list to it.'],
   ]],
   ['Ad performance map', [
-    ['Axes', 'Choose the measure up (Y) from the list: web visits, quiz, funnel, clicks, engagement, rates and costs; and across (X): spend by default. The Scale switch sets both axes. Log (the usual one): counts and costs go up by powers of ten, with a separate row for ads with none; rates and returns are always linear. Linear: both axes start at zero in even steps, so small ads bunch together; only costs keep the separate row. Rates need a minimum sample (500 impressions, 30 visits or clicks, 10 quiz starts), which you can change.'],
+    ['Axes', 'Choose the measure up (Y) from the list: web visits, quiz, funnel, clicks, engagement, rates and costs; and across (X): spend by default. The Scale switch sets both axes. Linear (the usual one): both axes start at zero in even steps, so small ads bunch together; only costs keep a separate row for ads with none. Log: counts and costs go up by powers of ten, with that separate row too; rates and returns are always linear. Rates need a minimum sample (500 impressions, 30 visits or clicks, 10 quiz starts), which you can change.'],
     ['Quiz', 'From your tracking, on visits tied to the ad. Started: the visit sent quiz_started, answered a question or finished (the start event alone is often missing). Finished: it completed the quiz.'],
     ['What it shows', 'Meta Ads → Performance map: every ad that spent money in the dates, drawn as its picture at its place on the two measures. Bigger pictures spent more. Pictures that would cover each other are nudged up or down a little within their level.'],
     ['Whose numbers', 'Meta purchases and add-to-carts are Meta’s own counts. Your orders and cart visits are from your tracking: visits tied to the ad by its id or name in the link, and orders credited like everywhere else. The two rarely agree.'],

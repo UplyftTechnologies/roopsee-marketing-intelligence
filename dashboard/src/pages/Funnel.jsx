@@ -1,5 +1,6 @@
 import { dt, inr, num, pct, useApi, useFilters, usePersisted } from '../api'
 import { Badge, Card, Chips, ExportBtn, Kpi, Loading, Table } from '../ui'
+import FunnelFlow, { STEP_FLAGS, sessionsOf } from './FunnelFlow'
 
 const RAMP = ['var(--seq-250)', 'var(--seq-300)', 'var(--seq-350)', 'var(--seq-400)', 'var(--seq-500)', 'var(--seq-600)']
 const OUTCOME = {
@@ -31,7 +32,7 @@ export default function Funnel() {
                 {d.stages.map((st, i) => (
                   <div className="fn-row" key={st.stage}>
                     <div>{st.stage}</div>
-                    <div><div className="fn-bar" style={{ width: `${Math.max(0.5, (st.sessions / top) * 100)}%`, background: RAMP[i] }} title={`${num(st.sessions)} sessions`} /></div>
+                    <div><button type="button" className="fn-bar fn-open" style={{ width: `${Math.max(0.5, (st.sessions / top) * 100)}%`, background: RAMP[i] }} title={`Open these ${num(st.sessions)} sessions`} aria-label={`Open the sessions: ${st.stage}`} onClick={() => f.go('sessions', sessionsOf(channel === 'All' ? undefined : channel, [STEP_FLAGS[i]]))} /></div>
                     <div className="fn-meta"><b style={{ color: 'var(--text-primary)' }}>{num(st.sessions)}</b> · {pct(st.of_first, 2)} of all{i ? ` · ${pct(st.of_prev, 0)} of prev` : ''}</div>
                   </div>
                 ))}
@@ -39,6 +40,8 @@ export default function Funnel() {
                   {num(ordered.sessions)} tracked sessions placed an order. The order database recorded <b>{num(d.actual_orders)} valid orders</b> across all channels in this date range.
                 </div>
               </Card>
+
+              <FunnelFlow channel={channel === 'All' ? undefined : channel} colors={RAMP} ordered={ordered.sessions} />
 
               <div className="grid g2">
                 <Card title="Skin quiz & login" sub="the quiz is the main lead magnet">

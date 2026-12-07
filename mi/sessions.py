@@ -39,12 +39,17 @@ SESS_FROM = (" FROM sessions s LEFT JOIN o ON o.session_id = s.session_id LEFT J
 
 
 def _sessions_where(d_from, d_to, include_excluded, search=None, channel=None, only_excluded=False, min_stage=0, has=None, lacks=None, match="any", pincode=None, event=None,
-                    ad=None, adset=None, campaign_id=None, landing_product=None, ad_match=None, region=None, city=None, delivery_state=None, delivery_city=None, pain=None):
+                    ad=None, adset=None, campaign_id=None, landing_product=None, ad_match=None, region=None, city=None, delivery_state=None, delivery_city=None, pain=None, flow=None):
     w, a = sess_where(d_from, d_to, include_excluded or only_excluded)  # "only hidden" must not be combined with "hide hidden"
     if only_excluded:
         w += " AND s.is_excluded"
     if pain:  # the visits behind a number clicked on the Pain points tab
         cond, more = pain_filter.condition(pain)
+        w += f" AND {cond}"
+        a += more
+    if flow:  # the visits behind a line of the purchase-flow card on the Funnel tab
+        from .overview import flow_condition  # here, not at the top: overview imports this module
+        cond, more = flow_condition(flow, d_from, d_to, include_excluded or only_excluded)
         w += f" AND {cond}"
         a += more
     if min_stage:
@@ -104,11 +109,11 @@ def sessions(date_from: str | None = None, date_to: str | None = None, include_e
              match: str = "any", pincode: str | None = None, event: str | None = None, ad: str | None = None, adset: str | None = None, campaign_id: str | None = None,
              landing_product: str | None = None, ad_match: str | None = None, region: str | None = None, city: str | None = None,
              delivery_state: str | None = None, delivery_city: str | None = None, sort: str = "started_at", direction: str = "desc", limit: int = 50, offset: int = 0,
-             pain: str | None = None):
+             pain: str | None = None, flow: str | None = None):
     """ad / adset / campaign_id / landing_product = only visits that came from that Meta ad, ad set, campaign (exact id or name) or started on that product page.
     has / lacks = comma lists of: product, cart, checkout, pay, order, login (known user), login_now (logged in during the session), quiz, search, roop (opened the Roop assistant), roop_asked (asked it a question), address (saved a proper address), location (only picked a pincode / location). pincode = comma list of 6-digit pincodes given in the session. match=any|all applies to `has`."""
     spec = pain_filter.parse(pain)
-    w, a = _sessions_where(date_from, date_to, include_excluded, search, channel, only_excluded, min_stage, has, lacks, match, pincode, event, ad, adset, campaign_id, landing_product, ad_match, region, city, delivery_state, delivery_city, spec)
+    w, a = _sessions_where(date_from, date_to, include_excluded, search, channel, only_excluded, min_stage, has, lacks, match, pincode, event, ad, adset, campaign_id, landing_product, ad_match, region, city, delivery_state, delivery_city, spec, flow)
     order = SESSION_SORTS.get(sort, SESSION_SORTS["started_at"])
     d = "ASC" if direction.lower() == "asc" else "DESC"
     total = one(f"{ORD_CTE} SELECT count(*) n {SESS_FROM} WHERE {w}", a)["n"]

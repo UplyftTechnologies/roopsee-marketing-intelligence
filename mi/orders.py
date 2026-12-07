@@ -70,7 +70,7 @@ ORDER_SCOPES = {"sales": "o.is_valid", "all": "NOT o.is_test", "unpaid": "(NOT o
 ORDER_ITEMS = "(SELECT string_agg(l.product_name || CASE WHEN l.qty > 1 THEN ' x' || l.qty ELSE '' END, ' | ' ORDER BY l.product_name) FROM order_lines l WHERE l.order_id = o.order_id)"
 
 
-def _orders_where(d_from, d_to, include_excluded, scope="sales", status=None, payment=None, coupon=None, search=None):
+def _orders_where(d_from, d_to, include_excluded, scope="sales", status=None, payment=None, coupon=None, search=None, state=None, city=None, pincode=None):
     w = ["o.date_ist BETWEEN ? AND ?", ORDER_SCOPES.get(scope, ORDER_SCOPES["sales"])]
     a = [d_from or "2000-01-01", d_to or "2999-12-31"]
     if scope != "internal" and not include_excluded:
@@ -83,6 +83,11 @@ def _orders_where(d_from, d_to, include_excluded, scope="sales", status=None, pa
         c, v = _in("coalesce(o.payment_method, '(not recorded)')", _csv(payment))
         w.append(c)
         a += v
+    for col, val in (("o.state", state), ("o.city", city), ("o.pincode", pincode)):  # the delivery address (an area of the Map; exact names, comma list)
+        if _csv(val):
+            c, v = _in(col, _csv(val))
+            w.append(c)
+            a += v
     if coupon:
         w.append("coalesce(split_part(o.coupon_code, ',', 1), '(no coupon)') = ?")
         a.append(coupon)
@@ -96,16 +101,21 @@ def _orders_where(d_from, d_to, include_excluded, scope="sales", status=None, pa
 
 @app.get("/api/orders")
 def orders_list(date_from: str | None = None, date_to: str | None = None, include_excluded: bool = False, scope: str = "sales", status: str | None = None,
-                payment: str | None = None, coupon: str | None = None, search: str | None = None, sort: str = "ts", direction: str = "desc", limit: int = 50, offset: int = 0):
+                payment: str | None = None, coupon: str | None = None, search: str | None = None, sort: str = "ts", direction: str = "desc", limit: int = 50, offset: int = 0,
+                state: str | None = None, city: str | None = None, pincode: str | None = None):
     """scope: sales (valid orders) | all (every real order incl. unpaid) | unpaid (cancelled / payment pending) | internal (test, staff, manually excluded)."""
-    w, a = _orders_where(date_from, date_to, include_excluded, scope, status, payment, coupon, search)
+    w, a = _orders_where(date_from, date_to, include_excluded, scope, status, payment, coupon, search, state, city, pincode)
     order = ORDER_SORTS.get(sort, "o.ts")
     d = "ASC" if direction.lower() == "asc" else "DESC"
     summ = one(f"SELECT count(*) AS orders, coalesce(sum(o.total), 0) AS gmv, coalesce(avg(o.total), 0) AS aov FROM orders_clean o WHERE {w}", a)
     rows = q(f"""SELECT o.order_id, o.ts, o.customer_name, o.phone10, o.email_l AS email, o.city, o.state, o.pincode, o.items_count, {ORDER_ITEMS} AS items,
         o.total, o.products_total, o.coupon_code, o.coupon_discount, o.delivery_fee, o.wallet_amount_used, o.payment_method, o.payment_status, o.status,
         o.payment_failed_reason, o.nth_order, o.session_id, o.channel, o.campaign, o.device, o.rider_name, o.delivered_at, o.user_id,
-        o.is_valid, o.is_test, o.is_staff_order, o.is_excluded, o.payment_state, o.credit_channel
+        o.is_valid, o.is_test, o.is_staff_order, o.is_excluded, o.payment_state, o.credit_channel,
+        -- what the Profile and Session buttons open: the account's profile, else the person of the order's visit; empty when we have neither
+        coalesce((SELECT min(u.person_key) FROM users_360 u WHERE u.user_id = o.user_id),
+                 (SELECT min(u.person_key) FROM sessions s JOIN users_360 u ON u.person_key = coalesce(s.user_id, s.visitor_key) WHERE s.session_id = o.session_id)) AS person_key,
+        EXISTS (SELECT 1 FROM sessions s WHERE s.session_id = o.session_id) AS has_session
         FROM orders_clean o WHERE {w} ORDER BY {order} {d} NULLS LAST, o.ts DESC, o.order_id LIMIT ? OFFSET ?""", [*a, max(1, min(int(limit), 5000)), max(0, offset)])
     opts = {"statuses": [r["status"] for r in q("SELECT status, count(*) n FROM orders_clean WHERE NOT is_test GROUP BY 1 ORDER BY 2 DESC")],
             "payment_methods": [r["m"] for r in q("SELECT coalesce(payment_method, '(not recorded)') AS m, count(*) n FROM orders_clean WHERE NOT is_test GROUP BY 1 ORDER BY 2 DESC")],

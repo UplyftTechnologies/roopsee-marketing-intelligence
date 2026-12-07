@@ -7,6 +7,7 @@ import { METRICS } from '../metrics'
 import { Scorecard, ScorecardStrip } from '../components/Scorecard'
 import MetricChart from '../components/MetricChart'
 import ShareLink from '../components/ShareLink'
+import Icon from '../components/Icon'
 
 export const STATUS_TONE = { placed: '', accepted: '', picked_up: '', out_for_delivery: 'warn', delivered: 'good', completed: 'good', payment_cancelled: 'bad', payment_pending: 'warn' }
 const ordinal = (n) => { const t = n % 100; return n + (t >= 11 && t <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th') }
@@ -32,21 +33,31 @@ function MultiPick({ label, options, value, onChange }) {
 function OrdersTable() {
   const f = useFilters()
   const sh = f.prefill?.share || null  // opened from a shared link
-  const [scope, setScope] = usePersisted('orders.scope', sh?.scope ?? 'sales', !!sh)
-  const [status, setStatus] = usePersisted('orders.status', sh?.status ?? [], !!sh)
-  const [payment, setPayment] = usePersisted('orders.payment', sh?.payment ?? [], !!sh)
-  const [coupon, setCoupon] = usePersisted('orders.coupon', sh?.coupon ?? '', !!sh)
-  const [search, setSearch] = usePersisted('orders.search', sh?.search ?? '', !!sh)
+  const pre = f.prefill?.place || null  // opened from an area of the Map: start with no other filter, so the count matches
+  const fresh = Boolean(sh || pre)
+  const [scope, setScope] = usePersisted('orders.scope', sh?.scope ?? 'sales', fresh)
+  const [status, setStatus] = usePersisted('orders.status', sh?.status ?? [], fresh)
+  const [payment, setPayment] = usePersisted('orders.payment', sh?.payment ?? [], fresh)
+  const [coupon, setCoupon] = usePersisted('orders.coupon', sh?.coupon ?? '', fresh)
+  const [search, setSearch] = usePersisted('orders.search', sh?.search ?? '', fresh)
+  const [place, setPlace] = usePersisted('orders.place', sh?.place ?? pre, fresh)
   const [sort, setSort] = usePersisted('orders.sort', sh?.sort ?? { key: 'ts', dir: 'desc' }, !!sh)
   const [limit, setLimit] = usePersisted('orders.limit', sh?.limit ?? 25, !!sh)
-  const filters = { scope, status: status.join(',') || undefined, payment: payment.join(',') || undefined, coupon: coupon || undefined, search, sort: sort.key, direction: sort.dir, limit }
+  const filters = { scope, status: status.join(',') || undefined, payment: payment.join(',') || undefined, coupon: coupon || undefined, search, state: place?.state, city: place?.city, pincode: place?.pincode, sort: sort.key, direction: sort.dir, limit }
   const [offset, setOffset] = usePageOffset('orders', [filters, f.from, f.to, f.includeExcluded, f.deviceType, f.salesBasis])
   const s = useApi('/orders', { ...filters, offset })
   return (
     <>
+      {place && (
+        <div className="banner pain-banner" role="status">
+          <button type="button" className="btn small" onClick={() => f.go('map')}>← Back to Map</button>
+          <span>Showing orders delivered to <b>{place.name}</b>{s.data ? ` (${num(s.data.total)})` : ''}, in the dates at the top.</span>
+          <button type="button" className="btn small" onClick={() => setPlace(null)}>Show all orders</button>
+        </div>
+      )}
       <div className="chip-row">
         <Search value={search} onChange={setSearch} placeholder="Search order id, name, phone, email, city, pincode, coupon…" />
-        <ShareLink tab="orders" state={{ scope, status, payment, coupon, search, sort }} />
+        <ShareLink tab="orders" state={{ scope, status, payment, coupon, search, place, sort }} />
       </div>
       <div className="chip-row" role="group" aria-label="Which orders">
         {SCOPES.map(([k, l, tip]) => <button key={k} type="button" title={tip} className={`chip ${scope === k ? 'on' : ''}`} onClick={() => setScope(k)}>{l}</button>)}
@@ -70,6 +81,10 @@ function OrdersTable() {
                   { label: 'Order', cls: 'mono nw', render: (r) => r.order_id.slice(0, 8) },
                   { label: 'Placed', cls: 'nw', sortBy: 'ts', render: (r) => dt(r.ts) },
                   { label: 'Customer', cls: 'nw', sortBy: 'customer_name', render: (r) => <>{r.customer_name || <span className="muted">no name</span>}{(r.phone10 || r.nth_order > 1) && <div className="muted mono" style={{ fontSize: 11.5 }}>{r.phone10}{r.nth_order > 1 ? `${r.phone10 ? ' · ' : ''}${ordinal(r.nth_order)} order` : ''}</div>}</> },
+                  { label: 'Links', cls: 'nw', render: (r) => (r.person_key || r.has_session ? <span className="ord-links">
+                    {r.person_key && <button type="button" className="btn small ord-profile" title="Open profile" aria-label={`Open the profile of ${r.customer_name || 'this customer'}`} onClick={(e) => { e.stopPropagation(); f.go('person', { key: r.person_key }) }}><Icon name="users" size={13} /></button>}
+                    {r.has_session && <button type="button" className="btn small" onClick={(e) => { e.stopPropagation(); f.go('session', { key: r.session_id }) }}>Session →</button>}
+                  </span> : <span className="muted">–</span>) },
                   { label: 'City', cls: 'nw', sortBy: 'city', render: (r) => r.city || '–' },
                   { label: 'Items', sortBy: 'items_count', render: (r) => <span className="trunc" style={{ display: 'block', maxWidth: 190 }} title={r.items}>{r.items_count} · {r.items || '–'}</span> },
                   { label: 'Order value', num: true, sortBy: 'total', render: (r) => <b>{inr(r.total)}</b> },

@@ -304,10 +304,10 @@ function AttributionHealth() {
   )
 }
 
-const VIEWS = [{ value: 'placements', label: 'Ad placements' }, { value: 'map', label: 'Performance map' }, { value: 'spend', label: 'Spend and campaigns' }]
+const VIEWS = [{ value: 'spend', label: 'Spend and campaigns' }, { value: 'placements', label: 'Ad placements' }, { value: 'map', label: 'Performance map' }]
 
 export default function MetaAds() {
-  const [view, setView] = usePersisted('meta.view', 'placements')
+  const [view, setView] = usePersisted('meta.tab', 'spend')
   return (
     <>
       <Chips value={view} onChange={setView} options={VIEWS} />

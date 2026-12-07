@@ -75,7 +75,7 @@ export default function Controls({ metric, axisX, scale, onMetric, onAxis, onSca
           <div className="mm-axis mm-scale">
             <span aria-hidden="true">Scale</span>
             <div className="mm-tabs" role="group" aria-label="Scale of both axes">
-              {[['log', 'Log', 'Powers of ten, so small and big ads are all readable. Rates and returns are always linear.'], ['linear', 'Linear', 'Even steps from zero on both axes. Small ads bunch together.']].map(([id, label, title]) => (
+              {[['linear', 'Linear', 'Even steps from zero on both axes. Small ads bunch together.'], ['log', 'Log', 'Powers of ten, so small and big ads are all readable. Rates and returns are always linear.']].map(([id, label, title]) => (
                 <button key={id} type="button" title={title} className={scale === id ? 'on' : ''} aria-pressed={scale === id} onClick={() => onScale(id)}>{label}</button>
               ))}
             </div>
