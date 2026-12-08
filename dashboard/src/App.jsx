@@ -20,6 +20,7 @@ const MapPage = lazy(() => import('./pages/MapPage'))
 const SpeedPage = lazy(() => import('./pages/SpeedPage'))
 const Products = lazy(() => import('./pages/Products'))
 const Prices = lazy(() => import('./pages/Prices'))
+const Procurement = lazy(() => import('./pages/Procurement'))
 const Events = lazy(() => import('./pages/Events'))
 const Logins = lazy(() => import('./pages/Logins'))
 const Chats = lazy(() => import('./pages/Chats'))
@@ -43,6 +44,7 @@ const NAV = [
   ['performance', 'Performance', 'chart', 'Traffic, orders and trends over time', Overview, 'Overview'],
   ['products', 'Products', 'tag', 'Roopsee catalog and offer prices', Products, 'Catalog & pricing'],
   ['prices', 'Price intelligence', 'trend', 'Compare Roopsee with Nykaa, Tira and Purplle', Prices, 'Catalog & pricing'],
+  ['procurement', 'Procurement', 'tag', 'Where to source each product for less', Procurement, 'Catalog & pricing'],
   ['orders', 'Orders', 'receipt', 'Orders, payments and delivery', Orders, 'Sales & checkout'],
   ['funnel', 'Funnel & checkout', 'funnel', 'Where shoppers drop off', Funnel, 'Sales & checkout'],
   ['flow', 'Shopper flow', 'split', 'What shoppers do between the purchase steps', ShopperFlow, 'Sales & checkout'],
@@ -252,7 +254,7 @@ export default function App() {
   const railActive = tab === 'person' ? 'users' : tab === 'session' ? 'sessions' : tab === 'order' ? 'orders' : tab
   const Page = cur[4]
   const isProducts = tab === 'products'
-  const showEventFreshness = !isProducts && tab !== 'prices'
+  const showEventFreshness = !isProducts && tab !== 'prices' && tab !== 'procurement'
   const dateless = tab === 'loyalty' || tab === 'audiences'
   // pages built on people or campaigns (not on visits) cannot be narrowed by device
   // the pages that show revenue and orders can count only paid sales

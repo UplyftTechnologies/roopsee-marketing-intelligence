@@ -12,12 +12,12 @@ The code is split by area; this file only wires the parts together and serves th
   deeper      ads & landing-page cards, ad -> concern -> product segments     people labels shown on Audiences
 The API process owns the DuckDB file (single writer). Reads are not blocked by a rebuild (it is one transaction).
 """
-from . import acquisition, alerts, cache, chats, core, deeper, events, exclusions, geo, journey_detail, journeys, logins, meta_ads, meta_map, orders, overview, pain, people, placements, presets, price_shoppers, prices, products, roop_campaigns, searches, segments, sessions, speed, system, updater
+from . import acquisition, alerts, cache, chats, core, deeper, events, exclusions, geo, journey_detail, journeys, logins, meta_ads, meta_map, orders, overview, pain, people, placements, presets, price_shoppers, prices, procure, products, roop_campaigns, searches, segments, sessions, speed, system, updater
 from .config import ROOT
 from .core import app
 
 # Everything stays reachable as `mi.api.<name>` (tests and scripts use it): copy each part's names into this module.
-for _part in (core, system, overview, acquisition, people, sessions, events, geo, pain, logins, chats, searches, deeper, journeys, journey_detail, placements, presets, segments, roop_campaigns, prices, price_shoppers, products, speed, orders, exclusions, meta_ads, meta_map, alerts, updater):
+for _part in (core, system, overview, acquisition, people, sessions, events, geo, pain, logins, chats, searches, deeper, journeys, journey_detail, placements, presets, segments, roop_campaigns, prices, price_shoppers, procure, products, speed, orders, exclusions, meta_ads, meta_map, alerts, updater):
     globals().update({k: v for k, v in vars(_part).items() if not k.startswith("__")})
 
 # ------------------------------------------------------------------ static dashboard (after `npm run build`); mounted last so it never shadows an /api route

@@ -10,6 +10,9 @@ await db.exec(`create role anon nologin; create role authenticated nologin; crea
   alter default privileges in schema public grant execute on functions to anon, authenticated;`)
 await db.exec(sql)
 await db.exec(sql)
+const procurement = readFileSync(new URL('../../docs/procurement-sync.sql', import.meta.url), 'utf8')
+await db.exec(procurement)
+await db.exec(procurement)
 let down = false
 let queue = Promise.resolve()
 const OPS = { eq: '=', gt: '>' }
