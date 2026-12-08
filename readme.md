@@ -161,7 +161,7 @@ out of stock, price changes and history. **Refresh all prices** (on the tab) rea
 ## Procurement (where to buy)
 
 The **Procurement** tab lists, for every product in the product sheet, its price on **Maccaron, The Face Shop, Beauty Matters and Kindlife**,
-the cheapest in-stock source and the saving against our selling price. **Refresh all prices** takes about 15-30 minutes; each row also has its own
+the cheapest in-stock source and the saving against our selling price. Kindlife is read from its brand pages, the others from their product lists or pages. **Refresh all prices** takes about 15-30 minutes; each row also has its own
 **Refresh**. A match is trusted when the barcodes agree, or brand, name and size all fit; others are marked **check** and are never picked as the
 best price. The **Review matches** tab (or **Matches** on a row) confirms, rejects or replaces a link, and those choices are kept.
 Prices and choices are stored in `data/procurement.json`, separate from Price intelligence. They can be **shared between computers**: see

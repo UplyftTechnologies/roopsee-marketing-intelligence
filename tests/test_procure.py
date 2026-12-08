@@ -48,10 +48,43 @@ class Matching(unittest.TestCase):
         self.assertTrue(R._other_number("BB Cream SPF42 No.27", "BB Cream SPF42 No.23"))
         self.assertFalse(R._other_number("Birch Sunscreen", "Birch Sunscreen SPF 50"))
 
-    def test_kindlife_links_without_the_brand(self):
-        links = [(u, R.link_words(u)) for u in ("https://www.kindlife.in/birch-juice-moisturizing-sunscreen-50ml/", "https://www.kindlife.in/lip-balm/")]
-        self.assertEqual(R.candidates(OURS, "kindlife", links, []), [links[0][0]])
-        self.assertEqual(R.candidates(OURS, "maccaron", links, []), [])
+    def test_maccaron_link_with_a_long_sheet_name(self):
+        ours = {"product_id": "p2", "brand": "Dr. althea", "size": "50ml", "barcode": None,
+                "name": "Dr.Althea 147 Barrier Cream: Rich Ceramide & hyaluronic acid infused cream for dry skin"}
+        links = [(u, R.link_words(u)) for u in ("https://maccaron.in/en/products/dralthea_147-barrier-cream-50ml/1",
+                                                "https://maccaron.in/en/products/dralthea_345-relief-cream-50ml/2")]
+        self.assertEqual(R.candidates(ours, links, [])[0], links[0][0])
+        self.assertTrue(R.judge(ours, "Dr.Althea", "147 Barrier Cream 50ml")[1])
+        other = R.judge(ours, "Dr.Althea", "345 Relief Cream 50ml")
+        self.assertFalse(other and other[1])
+
+    def test_kindlife_brand_page(self):
+        body = PAGE % json.dumps([{"@type": "CollectionPage", "mainEntity": {"itemListElement": [
+            {"name": "Eye Serum | Anti-Aging | 10ml", "url": "https://www.kindlife.in/eye-serum/", "brand": {"name": "AXIS-Y"},
+             "offers": {"price": "1050", "availability": "https://schema.org/InStock"}}]}}])
+        got = R.kindlife_items(body)
+        self.assertEqual([(x["price"], x["in_stock"]) for x in got], [(1050.0, True)])
+        links = [(u, "") for u in ("https://www.kindlife.in/eye-serum/", "https://www.kindlife.in/axis-y/")]
+        self.assertEqual(R.brand_page("axis-Y", links), links[1][0])
+        self.assertIsNone(R.brand_page("Maybelline", links))
+
+    def test_kindlife_product_links_are_the_second_try(self):
+        links = [(u, R.link_words(u)) for u in ("https://www.kindlife.in/birch-juice-moisturizing-sunscreen-50ml/",
+                                                "https://www.kindlife.in/sunscreen-50ml/", "https://www.kindlife.in/birch-juice-moisturizing-serum50ml/")]
+        self.assertEqual(R.product_links(OURS, links, []), [links[0][0]])
+
+    def test_another_variant_is_never_trusted(self):
+        ours = {"product_id": "p3", "brand": "The Face Shop", "size": "20g", "barcode": None, "name": "The Face Shop Real Nature Face Mask - Aloe"}
+        got = R.judge(ours, "The Face Shop", "Real Nature Avocado Face Mask 20g")
+        self.assertIsNone(got)
+        self.assertTrue(R._other_number("Vitamin A Lip mask Watermelon", "Vitamin B lip mask Watermelon"))
+        toner = {"product_id": "p4", "brand": "I'm From", "size": "30ml", "barcode": None, "name": "I'm From Rice Toner- Mini"}
+        self.assertFalse(R.judge(toner, "I'm From", "Black Rice Toner | Hydrating | 30ml (Mini)")[1])
+
+    def test_near_expiry_stock_is_never_trusted(self):
+        name = "[near-expiry] Birch Juice Moisturizing Sunscreen 50ml"
+        self.assertFalse(R.judge(OURS, "Round Lab", name)[1])
+        self.assertFalse(R.judge(OURS, "Round Lab", name, "8809657111111")[1])
 
     def test_rejected_and_pinned(self):
         two = [listing(url="u1"), listing(url="u2", price=1900)]

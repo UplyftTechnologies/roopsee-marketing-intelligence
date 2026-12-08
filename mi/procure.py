@@ -5,8 +5,8 @@ data/procurement.json (never touched by a data rebuild; shared between computers
   prices[product][site]    the listing found: name, price, in_stock, url, sure, checked
   decisions[product][site] your choice: pin (the right link) and rejected (links that are not the product); never guessed again
 
-The Face Shop and Beauty Matters publish their whole product list with prices (/products.json). Maccaron and Kindlife are read page by page:
-the sitemap link is matched by name, then the page's own brand, name and barcode decide.
+The Face Shop and Beauty Matters publish their whole product list with prices (/products.json). Kindlife lists each brand's products with their
+prices on the brand's page. Maccaron is read page by page: the sitemap link is matched by name, then the page's own brand, name and barcode decide.
 A match is "sure" when the barcodes agree, or brand + name + size all fit. Only sure, in-stock listings are picked as the place to buy.
 """
 from __future__ import annotations
@@ -96,19 +96,72 @@ def _barcode(v) -> str:
     return v if re.fullmatch(r"\d{8,14}", v) else ""
 
 
+FILLER = {"pct", "face", "skin"}  # words that one side adds and the other leaves out
+
+
+def _title(name: str) -> str:
+    """Kindlife titles read "Product | Brightening | Travel friendly | 30ml": keep the product and the size."""
+    parts = str(name).split("|")
+    return " ".join([parts[0], *[x for x in parts[1:] if P.sizes_in(x)]])
+
+
+def _plain(text: str, brand: str) -> str:
+    """A name ready to compare: no brand written as one word ("dralthea"), no filler, and "02" read as "2"."""
+    drop = set(P.brand_keys(brand)) | set(P.norm(brand).replace(".", " ").split()) | FILLER
+    return " ".join(re.sub(r"^0+(?=\d)", "", w) for w in P.norm(text).split() if re.sub(r"[^a-z0-9]", "", w) not in drop and w not in drop)
+
+
+def _head(name: str, brand: str) -> str | None:
+    """The product part of a long sheet name, before its description ("147 Barrier Cream: rich ceramide ...")."""
+    head = re.split(r"[:|(]| - | for | with ", str(name), maxsplit=1, flags=re.I)[0]
+    words = set(_plain(head, brand).split()) - set(P.norm(brand).split())
+    return head if head != name and len(words) >= 3 else None
+
+
+def compare(p: dict, name: str) -> tuple[float, float, float, str | None]:
+    """(score 0..1, share of our words found, share of their words found, our short name)."""
+    brand, theirs = p.get("brand"), _plain(_title(name), p.get("brand"))
+    head = _head(p["name"], brand)
+    full = _plain(p["name"], brand)
+    a, b = P.coverage(full, brand, theirs)
+    score = max(P.score(x, brand, theirs) for x in [full, *([_plain(head, brand)] if head else [])])
+    return score, a, b, head
+
+
+def _swapped(ours: str, theirs: str) -> bool:
+    """Two short names that each have a word the other lacks are two variants (Aloe mask, Blueberry mask)."""
+    def words(x):
+        return {w[:6] for w in P.tokens(P.SIZE_RE.sub(" ", x)) if not w[0].isdigit() and w not in ("gm", "ml")}
+    a, b = words(ours), words(theirs)
+    return len(a) <= 6 and bool(a - b) and bool(b - a)
+
+
+def near_expiry(name: str) -> bool:
+    """Short-dated or damaged stock sold cheap: shown for review, never picked as the place to buy."""
+    return bool(re.search(r"near[\s-]*expiry|short[\s-]*expiry|expiring|damaged (box|pack)", str(name).lower()))
+
+
 def judge(p: dict, brand: str, name: str, barcode: str = "") -> tuple[float, bool] | None:
     """(rank, sure) of a listing for our product, or None when it is not it."""
     if _barcode(p.get("barcode")) and _barcode(barcode) == _barcode(p.get("barcode")):
-        return 3.0, True
+        return 3.0, not near_expiry(name)
     text = P.norm(f"{brand} {name}")
     if not P.brand_in(p.get("brand"), text):
         return None
     size = P.size_verdict(_sizes(p), P.sizes_in(P.fix_sizes(text, _sizes(p))))
     if size == "different":
         return None
-    score = P.score(p["name"], p.get("brand"), name)
-    sure = P.same_product(p["name"], p.get("brand"), name, size) and _pack(p["name"]) == _pack(name) and not _other_number(p["name"], name)
-    return (score + sure, sure) if sure or score >= 0.7 else None
+    score, a, b, head = compare(p, name)
+    theirs = _plain(_title(name), p.get("brand"))
+    swapped = _swapped(_plain(p["name"], p.get("brand")), theirs)
+    sure = size == "same" and ((a >= 0.85 and b >= 0.8) or (b >= 0.95 and a >= 0.5))
+    if not sure and head and size == "same" and b >= 0.95:  # every word of their title is in our name, and our short name is all there
+        sure = P.coverage(_plain(head, p.get("brand")), p.get("brand"), theirs)[0] >= 0.85
+    sure = sure and _pack(p["name"]) == _pack(_title(name)) and not _other_number(p["name"], _title(name)) and not swapped and not near_expiry(name)
+    shared = round(b * len(set(theirs.split()) - set(P.norm(p.get("brand")).split())))
+    if sure or (not swapped and (score >= 0.6 or (b >= 0.75 and shared >= 3))):
+        return score + sure, sure
+    return None
 
 
 def _pack(name: str) -> bool:
@@ -117,9 +170,11 @@ def _pack(name: str) -> bool:
 
 
 def _other_number(ours: str, theirs: str) -> bool:
-    """Both names carry numbers (shade, strength, SPF) and each has one the other lacks: No.23 is not No.27, 0.3% is not 0.6%."""
+    """Both names carry numbers or single letters (shade, strength, SPF, vitamin) and each has one the other lacks:
+    No.23 is not No.27, 0.3% is not 0.6%, Vitamin A is not Vitamin B."""
     def numbers(x):
-        return set(re.findall(r"\d+(?:\.\d+)?", P.SIZE_RE.sub(" ", P.norm(x))))
+        text = P.SIZE_RE.sub(" ", P.norm(x))
+        return {n.lstrip("0") for n in re.findall(r"\d+(?:\.\d+)?", text)} | set(re.findall(r"(?<=vitamin )[a-z]\b", text))
     a, b = numbers(ours), numbers(theirs)
     return bool(a - b) and bool(b - a)
 
@@ -199,19 +254,14 @@ def _links(site: str) -> list[tuple[str, str]]:
     return out
 
 
-def candidates(p: dict, site: str, links: list, rejected: list) -> list[str]:
-    """The links worth opening. Maccaron links start with the brand; Kindlife links usually leave it out, so the name decides there."""
+def candidates(p: dict, links: list, rejected: list) -> list[str]:
+    """Maccaron: the links worth opening (they start with the brand). The page itself then decides."""
     ours, found = _sizes(p), []
     for url, words in links:
-        words = P.fix_sizes(words, ours)
-        has_brand = P.brand_in(p.get("brand"), words)
-        if (site == "maccaron" and not has_brand) or url in rejected or P.size_verdict(ours, P.sizes_in(words)) == "different":
-            continue
-        score = P.score(p["name"], p.get("brand"), words)
-        if site != "maccaron" and not has_brand and min(P.coverage(p["name"], p.get("brand"), words)) < 0.5:
-            continue
-        if score >= 0.65:
-            found.append((has_brand, score, url))
+        if url not in rejected and P.brand_in(p.get("brand"), words):
+            j = judge(p, "", P.fix_sizes(words, ours))
+            if j:
+                found.append((j[1], j[0], url))
     return [u for _, _, u in sorted(found, reverse=True)[:TRIES]]
 
 
@@ -234,6 +284,124 @@ def _shopify(site: str, products: list[dict], st: dict) -> None:
         st["done"] += 1
 
 
+def kindlife_items(body: str) -> list[dict]:
+    """The products a Kindlife brand page lists (its structured data): name, price and stock."""
+    for blk in re.findall(r"<script[^>]+application/ld\+json[^>]*>(.*?)</script>", body, re.S):
+        try:
+            d = json.loads(blk, strict=False)
+        except ValueError:
+            continue
+        for x in d if isinstance(d, list) else [d]:
+            if not isinstance(x, dict) or x.get("@type") != "CollectionPage":
+                continue
+            out = []
+            for item in (x.get("mainEntity") or {}).get("itemListElement") or []:
+                offer = item.get("offers") or {}
+                price = P._num(offer.get("price") or offer.get("lowPrice"))
+                if price and item.get("url") and item.get("name"):
+                    out.append({"brand": (item.get("brand") or {}).get("name") or "", "name": item["name"], "barcode": "", "price": price,
+                                "in_stock": "instock" in str(offer.get("availability") or "").lower(), "url": item["url"]})
+            return out
+    return []
+
+
+def brand_page(brand: str, links: list) -> str | None:
+    """The brand's own page among the site's addresses (/axis-y/, /dot-and-key/)."""
+    keys = P.brand_keys(brand)
+    for url, _ in links:
+        if url.rstrip("/").count("/") == 3:
+            slug = re.sub(r"^the-", "", url.rstrip("/").rsplit("/", 1)[1])
+            if re.sub(r"[^a-z0-9]", "", slug) in keys:
+                return url
+    return None
+
+
+def _brand_listings(url: str) -> list[dict]:
+    out, seen = [], set()
+    for page in range(1, 20):
+        P.pause()
+        try:
+            got = kindlife_items(P.fetch(url if page == 1 else f"{url}page-{page}/"))
+        except P.PageGone:
+            break
+        new = [x for x in got if x["url"] not in seen]
+        out += new
+        seen |= {x["url"] for x in new}
+        if len(got) < 24 or not new:
+            break
+    return out
+
+
+def product_links(p: dict, links: list, rejected: list) -> list[str]:
+    """Kindlife links that name the product (without the brand). Brand pages leave some products out, so these are the second try."""
+    ours, found = _sizes(p), []
+    for url, words in links:
+        words = P.fix_sizes(words, ours)
+        if url in rejected or P.size_verdict(ours, P.sizes_in(words)) == "different":
+            continue
+        score, a, b, _ = compare(p, words)
+        shared = round(b * len(set(_plain(words, p.get("brand")).split())))
+        if score >= 0.6 and shared >= 3 and not _swapped(_plain(p["name"], p.get("brand")), _plain(words, p.get("brand"))):
+            found.append((b, a, url))
+    return [u for _, _, u in sorted(found, reverse=True)[:2]]
+
+
+def _kindlife(site: str, products: list[dict], st: dict, recheck: bool) -> None:
+    """Each brand's page lists its products with their prices. When that gives no trusted match, the product's own page is tried."""
+    links, pages, blocked = _links(site), {}, 0
+    for p in products:
+        if JOB["stop"]:
+            return
+        pid = p["product_id"]
+        data = _load()
+        d = (data["decisions"].get(pid) or {}).get(site) or {}
+        saved = (data["prices"].get(pid) or {}).get(site)
+        pin, rejected = d.get("pin"), d.get("rejected", [])
+        brand = brand_page(p.get("brand"), links)
+        hit, unread = None, False
+        try:
+            if brand and brand not in pages and pin != NOT_SOLD:
+                pages[brand] = _brand_listings(brand)
+            hit = best_listing(p, pages.get(brand) or [], d)
+            if pin == NOT_SOLD or (hit and hit["sure"]):
+                urls = []
+            elif pin:
+                urls = [pin]
+            else:
+                urls = [saved["url"]] if saved and saved["url"] not in rejected else []
+                recent = time.time() - data["looked"].get(Y.key(pid, site), 0) < SEARCH_AFTER
+                if brand and (recheck or (not saved and not recent)):
+                    urls += [u for u in product_links(p, links, rejected) if u not in urls]
+            for url in urls:
+                P.pause()
+                try:
+                    got = read_page(P.fetch(url))
+                except P.PageGone:
+                    continue
+                except ValueError:
+                    unread = True
+                    continue
+                j = (3.0, True) if pin else judge(p, got["brand"], got["name"], got["barcode"])
+                if j and (not hit or j[1]):
+                    hit = {**got, "url": url, "sure": j[1]}
+                if j and j[1]:
+                    break
+            blocked = 0
+        except P.Blocked:
+            blocked += 1
+            if blocked >= MAX_BLOCKS:
+                raise
+            continue
+        except Exception:  # not read this time: the price we had is kept
+            st["failed"] += 1
+            continue
+        if hit or not unread:
+            _keep(pid, site, hit and _out(hit))
+        st["done"] += 1
+        if st["done"] >= 40 and pages and not any(pages.values()):
+            raise ValueError("no brand page lists any product: the site may have changed")
+
+
 def _pages(site: str, products: list[dict], st: dict, recheck: bool) -> None:
     links, blocked = None, 0
     for p in products:
@@ -253,7 +421,7 @@ def _pages(site: str, products: list[dict], st: dict, recheck: bool) -> None:
         else:
             if links is None:
                 links = _links(site)
-            urls = candidates(p, site, links, d.get("rejected", []))
+            urls = candidates(p, links, d.get("rejected", []))
         hit, rank, unread = None, 0, False
         for url in urls:
             P.pause()
@@ -311,6 +479,8 @@ def _run(products: list[dict], sites: list[str], token: str | None = None, reche
         try:
             if site in SHOPIFY:  # the whole price list comes in one go, so it is always matched afresh
                 _shopify(site, products, st)
+            elif site == "kindlife":
+                _kindlife(site, products, st, recheck)
             else:
                 _pages(site, products, st, recheck)
         except P.Blocked as e:
@@ -488,7 +658,7 @@ def procurement():
         decisions = data["decisions"].get(pid) or {}
         sites = {s: v for s, hit in (data["prices"].get(pid) or {}).items() if (v := apply_choice(hit, decisions.get(s) or {}))}
         for v in sites.values():  # what the review tab shows about a suggestion
-            v["score"] = P.score(p["name"], p.get("brand"), v["name"])
+            v["score"] = compare(p, v["name"])[0]
             v["size_match"] = P.size_verdict(_sizes(p), P.sizes_in(v["name"]))
         buy = [(v["price"], s) for s, v in sites.items() if v["in_stock"] and v["sure"]]
         price, best = min(buy) if buy else (None, None)
