@@ -65,7 +65,7 @@ export default function Sessions() {
   const [adMatch, setAdMatch] = usePersisted('sessions.ad_match', sh?.adMatch ?? pre.ad_match ?? '', fresh)
   const [pain, setPain] = usePersisted('sessions.pain', sh?.pain ?? pre.pain ?? null, fresh)  // a number clicked on Pain points
   const painKey = pain ? JSON.stringify(pain) : undefined
-  const [flow, setFlow] = usePersisted('sessions.flow', sh?.flow ?? pre.flow ?? null, fresh)  // a line clicked on the Funnel's purchase flow
+  const [flow, setFlow] = usePersisted('sessions.flow', sh?.flow ?? pre.flow ?? null, fresh)  // a line clicked on Shopper flow
   const flowKey = flow ? JSON.stringify(flow) : undefined
   const adList = useApi('/sessions/ads', { campaign_id: campaignId || undefined, adset: adset || undefined })
   const groups = useApi('/sessions/ad-groups', { campaign_id: campaignId || undefined })
@@ -107,7 +107,7 @@ export default function Sessions() {
   const clearAll = () => { setFlow(null); setPain(null); setHas([]); setLacks([]); setMatch('all'); setPincode(''); setEvent(''); setAd(''); setAdset(''); setCampaignId(''); setLanding(''); setAdMatch(''); setRegion(''); setCity(''); setDState(''); setDCity(''); setChannel('All'); setSearch(''); setOnly('counted') }
   const painTitle = s.data?.pain_title || 'a pain point'
   const activeChips = [
-    ...(flow ? [{ id: 'flow', text: `Funnel: ${flow.title}`, off: () => setFlow(null) }] : []),
+    ...(flow ? [{ id: 'flow', text: `Shopper flow: ${flow.title}`, off: () => setFlow(null) }] : []),
     ...(pain ? [{ id: 'pain', text: `Pain point: ${painTitle}`, off: () => setPain(null) }] : []),
     ...has.map((k) => ({ id: `d-${k}`, text: `Did: ${LABEL[k]}`, off: () => setFlag(k, 'any') })),
     ...lacks.map((k) => ({ id: `n-${k}`, text: `Did not: ${LABEL[k]}`, off: () => setFlag(k, 'any') })),
@@ -133,7 +133,7 @@ export default function Sessions() {
     <>
       {flow && (
         <div className="banner pain-banner" role="status">
-          <button type="button" className="btn small" onClick={() => f.go('funnel')}>← Back to Funnel</button>
+          <button type="button" className="btn small" onClick={() => f.go('flow')}>← Back to Shopper flow</button>
           <span>Showing <b>{flow.title}</b>{s.data ? ` (${num(s.data.total)})` : ''}, in the dates at the top.</span>
           <button type="button" className="btn small" onClick={() => setFlow(null)}>Show all sessions</button>
         </div>

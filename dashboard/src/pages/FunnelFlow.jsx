@@ -1,142 +1,213 @@
 import { Fragment, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { num, pct, useApi, useFilters, usePersisted } from '../api'
 import { Card, Loading } from '../ui'
 
 const share = (a, b) => (b ? a / b : 0)
+const RAMP = ['var(--seq-250)', 'var(--seq-300)', 'var(--seq-350)', 'var(--seq-400)', 'var(--seq-500)', 'var(--seq-600)']
 // the Sessions filter of each funnel step, in order (the first step is every session)
 export const STEP_FLAGS = [null, 'product', 'cart', 'checkout', 'pay', 'order']
 /** The Sessions page filtered to the visits that did every step in `did` and none in `not`. */
 export const sessionsOf = (channel, did, not = []) => ({ has: did.filter(Boolean), lacks: not, ...(channel ? { channel } : {}) })
 
 /** One upright bar: the figure above, the bar, its name below. The whole column opens its sessions. */
-function Column({ name, top, sub, height, title, onClick, extra }) {
+function Column({ name, top, sub, height, title, onClick, quiet }) {
   return (
-    <div className="ff-col">
-      <button type="button" className="ff-colbtn" onClick={onClick} title={title}>
-        <span className="ff-top"><b>{top}</b><em>{sub}</em></span>
-        <span className="ff-track"><i style={{ height: `${height * 100}%` }} /></span>
-        <span className="ff-name">{String(name).split(/(?<=_)/).map((part, i) => <Fragment key={i}>{i > 0 && <wbr />}{part}</Fragment>)}</span>  {/* long event names break after an underscore */}
-      </button>
-      {extra && <button type="button" className="ff-extra" onClick={extra.open} title="Open these sessions">{extra.text}</button>}
-    </div>
+    <button type="button" className={`ff-col${quiet ? ' quiet' : ''}`} onClick={onClick} title={title}>
+      <span className="ff-top"><b>{top}</b><em>{sub}</em></span>
+      <span className="ff-track"><i style={{ height: `${height * 100}%` }} /></span>
+      <span className="ff-name">{String(name).split(/(?<=_)/).map((part, i) => <Fragment key={i}>{i > 0 && <wbr />}{part}</Fragment>)}</span>  {/* long event names break after an underscore */}
+    </button>
   )
 }
 
-const SHOWN = 12
+/** "Show all" under a list that starts with its largest. */
+const More = ({ all, total, onToggle }) => <button type="button" className="btn small ff-all" onClick={onToggle}>{all ? 'Show fewer' : `Show all ${num(total)} events`}</button>
 
-/** A chart of columns: sessions per name, with their share of the sessions in `total`. The largest are shown; `keep` rows always are. */
-function Bars({ title, rows, total, half }) {
+const BARS = 11
+const WORDS = 40
+
+/** The events as columns, largest first. `none` (nothing else done) is not an event: it comes first, in grey. */
+function Bars({ rows, total, none }) {
   const [all, setAll] = useState(false)
-  if (!rows.length) return null
-  const top = rows.filter((r) => !r.keep).slice(0, SHOWN)
-  const visible = all ? rows : rows.filter((r) => r.keep || top.includes(r))
+  const max = Math.max(none?.value || 0, rows[0]?.value || 0)  // the tallest bar fills its track, so small shares can still be compared
+  const column = (r, quiet) => <Column key={r.name} quiet={quiet} name={r.name} top={num(r.value)} sub={pct(share(r.value, total), 0)} height={share(r.value, max)} title={`${r.name}: open these ${num(r.value)} sessions`} onClick={r.open} />
+  if (!rows.length && !none) return <div className="muted">No events here.</div>
   return (
-    <div className={`ff-chart${half ? ' half' : ''}`}>
+    <>
+      <div className="ff-cols">
+        {none && column(none, true)}
+        {(all ? rows : rows.slice(0, BARS)).map((r) => column(r))}
+      </div>
+      {rows.length > BARS && <More all={all} total={rows.length} onToggle={() => setAll(!all)} />}
+    </>
+  )
+}
+
+/** The events as words: the more sessions, the bigger. The largest sit in the middle; each opens its sessions. */
+function Cloud({ rows, total, none }) {
+  const [all, setAll] = useState(false)
+  const shown = all ? rows : rows.slice(0, WORDS)
+  const max = shown[0]?.value || 1
+  const placed = []
+  shown.forEach((r, i) => (i % 2 ? placed.unshift(r) : placed.push(r)))
+  return (
+    <>
+      {none && <button type="button" className="ff-none" onClick={none.open} title="Open these sessions">{none.name}: <b>{num(none.value)}</b> ({pct(share(none.value, total), 0)})</button>}
+      {placed.length ? (
+        <div className="ff-cloud">
+          {placed.map((r) => {
+            const size = Math.sqrt(r.value / max)  // by area, so a word twice as common does not look four times as big
+            return (
+              <button key={r.name} type="button" onClick={r.open} style={{ fontSize: 11 + size * 11, opacity: 0.6 + size * 0.4 }}
+                title={`${r.name}: ${num(r.value)} sessions (${pct(share(r.value, total), 0)}). Select to open them.`}>{r.name}</button>
+            )
+          })}
+        </div>
+      ) : <div className="muted">No events here.</div>}
+      {rows.length > WORDS && <More all={all} total={rows.length} onToggle={() => setAll(!all)} />}
+    </>
+  )
+}
+
+/** One group of a step (went on or dropped): how many, and the events they did. */
+function Group({ tone, title, note, count, total, view, mode, find, actions, none, onOpen, see, children }) {
+  const rows = actions.map((a) => ({ name: a.action, value: mode === 'first' ? a.next : a.did, open: () => see(mode === 'first' ? 'first' : 'did', a.action, `did “${a.action}” ${mode === 'first' ? 'first' : 'at some point'}`) }))
+    .filter((r) => r.value && r.name.toLowerCase().includes(find)).sort((a, b) => b.value - a.value)
+  const Events = view === 'cloud' ? Cloud : Bars
+  return (
+    <section className={`card ff-group ${tone}`}>
+      <header>
+        <div>
+          <h3>{title} <span>{num(count)} sessions · {pct(share(count, total), 0)}</span></h3>
+          <p className="muted">{note}</p>
+        </div>
+        <button type="button" className="btn small" onClick={onOpen} disabled={!count}>Open sessions →</button>
+      </header>
+      {!count ? <div className="muted">No session here.</div> : find && !rows.length ? <div className="muted">No event here matches “{find}”.</div>
+        : <Events key={`${mode} ${find}`} rows={rows} total={count} none={!find && none?.value ? none : null} />}
+      {children}
+    </section>
+  )
+}
+
+function Split({ title, rows, total, onOpen }) {
+  return (
+    <div className="ff-split-chart">
       <b>{title}</b>
       <div className="ff-cols">
-        {visible.map((r) => <Column key={r.name} name={r.name} top={num(r.value)} sub={pct(share(r.value, total), 0)} height={share(r.value, total)} title={`Open these ${num(r.value)} sessions`} onClick={r.open} extra={r.extra} />)}
+        {rows.map((r) => <Column key={r.name} name={r.name} top={r.top ?? pct(share(r.dropped, r.reached), 0)} sub={r.sub ?? `${num(r.dropped)} of ${num(r.reached)}`} height={total ? share(r.value, total) : share(r.dropped, r.reached)} title="Open these dropped sessions" onClick={() => onOpen(r.key ?? r.name)} />)}
       </div>
-      {(all || visible.length < rows.length) && <button type="button" className="btn small" onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${rows.length}`}</button>}
     </div>
   )
 }
 
-function Split({ title, rows, onOpen }) {
+/** The purchase funnel as horizontal bars; between two steps, who went on (green) and who dropped (red). */
+function Steps({ steps, ordered, chosen, onChoose, see, details }) {
+  const top = steps[0].reached || 1
+  const lost = steps.map((x) => (x.reached ? x.dropped / x.reached : 0))
+  const worst = lost.indexOf(Math.max(...lost))
+  const row = (name, count, colour, onClick, title, on) => (
+    <button type="button" className={`ff-row${on ? ' on' : ''}`} onClick={onClick} title={title}>
+      <span className="ff-label">{name}</span>
+      <span className="ff-rail"><i style={{ width: `${Math.max(0.5, (count / top) * 100)}%`, background: colour }} /></span>
+      <span className="ff-count"><b>{num(count)}</b><em>{pct(share(count, top), count / top < 0.1 ? 2 : 0)} of all</em></span>
+    </button>
+  )
   return (
-    <div className="ff-chart half">
-      <b>{title}</b>
-      <div className="ff-cols">
-        {rows.map((r) => <Column key={r.name} name={r.name} top={pct(share(r.dropped, r.reached), 0)} sub={`${num(r.dropped)} of ${num(r.reached)}`} height={share(r.dropped, r.reached)} title={`Open the ${num(r.dropped)} dropped sessions`} onClick={() => onOpen(r.name)} />)}
-      </div>
-    </div>
+    <>
+      {steps.map((x, n) => (
+        <Fragment key={x.from}>
+          {row(x.from, x.reached, RAMP[n], (e) => onChoose(n, e.currentTarget), 'Show or hide what shoppers did after this step', n === chosen)}
+          <div className={`ff-gap${n === chosen ? ' on' : ''}`}>
+            {x.reached ? (
+              <>
+                <div className="ff-split">
+                  {x.continued > 0 && <button type="button" className="go" style={{ flexGrow: x.continued }} onClick={() => see([STEP_FLAGS[n], STEP_FLAGS[n + 1]])} title={`Open the ${num(x.continued)} sessions that went on`} aria-label={`Open the ${x.continued} sessions that went on`} />}
+                  {x.dropped > 0 && <button type="button" className="drop" style={{ flexGrow: x.dropped }} onClick={() => see([STEP_FLAGS[n]], [STEP_FLAGS[n + 1]])} title={`Open the ${num(x.dropped)} sessions that dropped`} aria-label={`Open the ${x.dropped} sessions that dropped`} />}
+                </div>
+                <div className="ff-sum">
+                  <button type="button" className="go" onClick={() => see([STEP_FLAGS[n], STEP_FLAGS[n + 1]])} title="Open these sessions">✓ {num(x.continued)} went on ({pct(1 - lost[n], 0)})</button>
+                  <button type="button" className="drop" onClick={() => see([STEP_FLAGS[n]], [STEP_FLAGS[n + 1]])} title="Open these sessions">✕ {num(x.dropped)} dropped ({pct(lost[n], 0)})</button>
+                  {n === worst && lost[n] > 0 && <span className="ff-worst">Biggest drop</span>}
+                  <button type="button" className={`btn small ff-see${n === chosen ? ' primary' : ''}`} onClick={(e) => onChoose(n, e.currentTarget)} aria-expanded={n === chosen}>{n === chosen ? 'Hide ▴' : 'What they did ▾'}</button>
+                </div>
+              </>
+            ) : <span className="muted">No session reached “{x.from}”.</span>}
+          </div>
+          {n === chosen && x.reached > 0 && details(x, n)}
+        </Fragment>
+      ))}
+      {row('Placed an order', ordered, RAMP[steps.length], () => see(['order']), 'Open these sessions', false)}
+    </>
   )
 }
 
-const named = (actions, see) => actions.filter((a) => a.next).map((a) => ({
-  name: a.action, value: a.next, open: () => see('first', a.action, `did “${a.action}” first`),
-  extra: a.did > a.next ? { text: `${num(a.did)} at some point`, open: () => see('did', a.action, `did “${a.action}” at some point`) } : null,
-}))
-
-/** Between two steps: green went on, red did not. Each opens its sessions; Details shows what both groups did. */
-function Link({ step, open, onToggle, onWent, onDropped, onLine }) {
-  const went = share(step.continued, step.reached)
-  if (!step.reached) return <div className="ff-link muted">No session reached “{step.from}”.</div>
-  const dropped = (kind, value, what) => onLine('dropped', kind, value, what)
-  const went_ = (kind, value, what) => onLine('went', kind, value, what)
-  return (
-    <div className="ff-link">
-      <div className="ff-split">
-        {step.continued > 0 && <button type="button" className="go" style={{ flexGrow: step.continued }} onClick={onWent} title={`Open the ${num(step.continued)} sessions that went on`} aria-label={`Open the ${step.continued} sessions that went on`} />}
-        {step.dropped > 0 && <button type="button" className="drop" style={{ flexGrow: step.dropped }} onClick={onDropped} title={`Open the ${num(step.dropped)} sessions that dropped`} aria-label={`Open the ${step.dropped} sessions that dropped`} />}
-      </div>
-      <div className="ff-sum">
-        <button type="button" className="ff-go" onClick={onWent} title="Open these sessions">✓ {num(step.continued)} went on ({pct(went, 0)})</button>
-        <button type="button" className="ff-drop" onClick={onDropped} title="Open these sessions">✕ {num(step.dropped)} dropped ({pct(1 - went, 0)})</button>
-        <button type="button" className={`btn small ff-more${open ? ' primary' : ''}`} onClick={onToggle} aria-expanded={open}>{open ? 'Hide details ▴' : 'View details ▾'}</button>
-      </div>
-      {open && step.continued > 0 && (
-        <div className="ff-detail went">
-          <Bars title={`First thing done on the way to “${step.to}”`} total={step.continued}
-            rows={[...named(step.went_actions, went_), ...(step.straight ? [{ name: 'Went straight on', keep: true, value: step.straight, open: () => went_('none', '', 'went straight on') }] : [])].sort((a, b) => b.value - a.value)} />
-          <Bars title="Done at any point before moving on" total={step.continued} rows={[...step.went_actions].sort((a, b) => b.did - a.did).map((a) => ({ name: a.action, value: a.did, open: () => went_('did', a.action, `did “${a.action}” before moving on`) }))} />
-        </div>
-      )}
-      {open && step.dropped > 0 && (
-        <div className="ff-detail">
-          <Bars title="First thing the dropped sessions did next" total={step.dropped}
-            rows={[...named(step.actions, dropped), ...(step.left ? [{ name: 'Left with no further action', keep: true, value: step.left, open: () => dropped('none', '', 'left with no further action') }] : [])].sort((a, b) => b.value - a.value)} />
-          <Bars half title="Where their visit ended" total={step.dropped} rows={step.exits.map((x) => ({ name: x.page, value: x.sessions, open: () => dropped('exit', x.key, `visit ended on: ${x.page}`) }))} />
-          <Split title="Drop-off by channel" rows={step.by_channel} onOpen={(name) => dropped('channel', name, `channel ${name}`)} />
-          <Split title="Drop-off by device" rows={step.by_device} onOpen={(name) => dropped('device', name, `device ${name}`)} />
-          <button type="button" className="ff-back muted" disabled={!step.came_back} onClick={() => dropped('back', '', 'ordered in another visit within 7 days')}>
-            {num(step.came_back)} of the dropped sessions ({pct(share(step.came_back, step.dropped), 1)}) came from someone who ordered in another visit within 7 days.
-          </button>
-        </div>
-      )}
-    </div>
-  )
-}
-
-export default function FunnelFlow({ channel, colors, ordered }) {
+export default function FunnelFlow({ channel, view, mode, find }) {
   const s = useApi('/funnel/flow', { channel })
   const f = useFilters()
+  const [chosen, setChosen] = usePersisted('flow.step', 0)  // the open step (-1 = none), kept so coming back from Sessions shows it again
   const see = (did, not) => f.go('sessions', sessionsOf(channel, did, not))
-  const seeLine = (step, i) => (group, kind, value, what) => f.go('sessions', {
-    ...sessionsOf(channel, []),
-    flow: { step: i, group, kind, value, title: `${group === 'went' ? `went from “${step.from}” to “${step.to}”` : `dropped after “${step.from}”`}: ${what}` },
-  })
-  const [open, setOpen] = usePersisted('funnel.flow.open', null)  // kept, so coming back from Sessions shows the same details
+  // opening one step closes another, which may sit above it: keep what was tapped where it was on screen
+  const choose = (n, from) => {
+    const before = from.getBoundingClientRect().top
+    flushSync(() => setChosen(n === chosen ? -1 : n))
+    window.scrollBy({ top: from.getBoundingClientRect().top - before, behavior: 'instant' })
+    // opened low on the screen: bring the step up, so its details are in view without scrolling for them
+    const at = from.getBoundingClientRect().top
+    if (n !== chosen && at > window.innerHeight * 0.4) window.scrollBy({ top: at - 170, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
+  }
+  const details = (step, i) => {
+    const line = (group) => (kind, value, what) => f.go('sessions', {
+      ...sessionsOf(channel, []),
+      flow: { step: i, group, kind, value, title: `${group === 'went' ? `went from “${step.from}” to “${step.to}”` : `dropped after “${step.from}”`}: ${what}` },
+    })
+    const went = line('went')
+    const dropped = line('dropped')
+    const first = mode === 'first'
+    return (
+          <div className={`ff-inline ${view}`}>
+            <div className="ff-pair">
+            <Group tone="went" title={`Went on to “${step.to}”`} count={step.continued} total={step.reached} view={view} mode={mode} find={find} actions={step.went_actions} see={went}
+              note={first ? `The first thing they did between “${step.from}” and “${step.to}”.` : `Everything they did between “${step.from}” and “${step.to}”.`}
+              none={{ name: 'Went straight on', value: step.straight, open: () => went('none', '', 'went straight on') }}
+              onOpen={() => see([STEP_FLAGS[i], STEP_FLAGS[i + 1]])} />
+
+            <Group tone="dropped" title={`Dropped before “${step.to}”`} count={step.dropped} total={step.reached} view={view} mode={mode} find={find} actions={step.actions} see={dropped}
+              note={first ? `The first thing they did after “${step.from}” instead.` : `Everything they did after “${step.from}” instead.`}
+              none={{ name: 'Left with no further action', value: step.left, open: () => dropped('none', '', 'left with no further action') }}
+              onOpen={() => see([STEP_FLAGS[i]], [STEP_FLAGS[i + 1]])}>
+              {step.dropped > 0 && (
+                <button type="button" className="ff-back" disabled={!step.came_back} onClick={() => dropped('back', '', 'ordered in another visit within 7 days')}>
+                  ↩ {num(step.came_back)} of them ({pct(share(step.came_back, step.dropped), 1)}) came from someone who ordered in another visit within 7 days.
+                </button>
+              )}
+            </Group>
+            </div>
+
+            {step.dropped > 0 && (
+              <Card title="Where the dropped sessions ended, and who they were" sub="select a bar to open those sessions">
+                <div className="ff-who">
+                  <Split title="Last page of their visit" total={step.dropped} onOpen={(key) => dropped('exit', key, `visit ended on page type ${key}`)}
+                    rows={step.exits.map((x) => ({ name: x.page, key: x.key, value: x.sessions, top: num(x.sessions), sub: pct(share(x.sessions, step.dropped), 0) }))} />
+                  <Split title="Drop-off by channel" rows={step.by_channel} onOpen={(name) => dropped('channel', name, `channel ${name}`)} />
+                  <Split title="Drop-off by device" rows={step.by_device} onOpen={(name) => dropped('device', name, `device ${name}`)} />
+                </div>
+              </Card>
+            )}
+          </div>
+    )
+  }
   return (
-    <Card title="Where sessions go next" sub="green = went on to the following step · red = did not. Select a bar to open those sessions, or Details to see what they did.">
-      <Loading state={s}>
-        {(d) => {
-          const top = d.steps[0].reached || 1
-          const last = d.steps[d.steps.length - 1].to
-          return (
-            <>
-              {d.steps.map((step, i) => (
-                <Fragment key={step.from}>
-                  <div className="fn-row">
-                    <div>{step.from}</div>
-                    <div><button type="button" className="fn-bar fn-open" style={{ width: `${Math.max(0.5, (step.reached / top) * 100)}%`, background: colors[i] }} onClick={() => see([STEP_FLAGS[i]])} title="Open these sessions" aria-label={`Open the sessions: ${step.from}`} /></div>
-                    <div className="fn-meta"><b style={{ color: 'var(--text-primary)' }}>{num(step.reached)}</b> sessions</div>
-                  </div>
-                  <Link step={step} open={open === i} onToggle={() => setOpen(open === i ? null : i)}
-                    onWent={() => see([STEP_FLAGS[i], STEP_FLAGS[i + 1]])} onDropped={() => see([STEP_FLAGS[i]], [STEP_FLAGS[i + 1]])} onLine={seeLine(step, i)} />
-                </Fragment>
-              ))}
-              <div className="fn-row">
-                <div>{last}</div>
-                <div><button type="button" className="fn-bar fn-open" style={{ width: `${Math.max(0.5, (ordered / top) * 100)}%`, background: colors[d.steps.length] }} onClick={() => see(['order'])} title="Open these sessions" aria-label={`Open the sessions: ${last}`} /></div>
-                <div className="fn-meta"><b style={{ color: 'var(--text-primary)' }}>{num(ordered)}</b> sessions</div>
-              </div>
-              <div className="muted" style={{ marginTop: 6 }}>
-                “Went on” counts the sessions that reached both steps. It can be smaller than the next step’s total, because some sessions reach a step without the one before it.
-              </div>
-            </>
-          )
-        }}
-      </Loading>
-    </Card>
+    <Loading state={s}>
+      {(d) => (
+        <>
+          <Card title="Purchase funnel" sub="green = went on to the following step · red = did not. Select a step to see what those shoppers did.">
+            <Steps steps={d.steps} ordered={d.ordered} chosen={chosen} onChoose={choose} see={see} details={details} />
+          </Card>
+          <div className="muted">“Went on” counts the sessions that reached both steps, so it can be smaller than the next step’s total.</div>
+        </>
+      )}
+    </Loading>
   )
 }

@@ -105,13 +105,12 @@ _STEPS = [("Sessions", "true", "s.started_at"),
           ("Started payment", "s.f_pay", "coalesce(t.pay, s.started_at)"),
           ("Placed an order", FLAG_ORDER, "coalesce(t.ordered, s.ended_at)")]
 
-# what a session did, under the event name the tracker recorded; events that only record a click or a measurement are left out
-_ACTION = """CASE WHEN e.event_key IN ('product_view', 'add_to_cart', 'view_cart', 'checkout_view', 'pay_started', 'payment_failed', 'order_placed', 'address',
-        'address_saved', 'checked_delivery_pincode', 'clicked_address_modal_open', 'login_prompt', 'login', 'search', 'wishlist', 'quiz_started', 'quiz_completed', 'assistant')
-      OR (e.is_pageview AND e.page_type IN ('quiz', 'home', 'shop', 'login', 'my_looks'))
-    THEN CASE WHEN e.event_name IN ('page_viewed', 'page_view') THEN e.event_name || ' (' || coalesce(e.page_type, 'other') || ')'  -- the name alone says no page
-              ELSE e.event_name END
-    END"""
+# everything a session did, under the event name the tracker recorded. Left out: what the site or app records by itself (timings, errors,
+# data arriving) and the marks of leaving or switching away, which would otherwise count as "doing something" after dropping.
+_ACTION = """CASE WHEN e.event_name IN ('session_started', 'web_opened', 'page_load_sample', 'slow_page_load', 'slow_api', 'api_failed', 'app_error',
+        'app_backgrounded', 'app_foregrounded') OR e.event_name LIKE 'left\\_site\\_%' ESCAPE '\\' OR e.event_name LIKE '%\\_data\\_loaded' ESCAPE '\\' THEN NULL
+    WHEN e.event_name IN ('page_viewed', 'page_view') THEN e.event_name || ' (' || coalesce(e.page_type, 'other') || ')'  -- the name alone says no page
+    ELSE e.event_name END"""
 
 _PAGE = {"home": "Home page", "product": "A product page", "shop": "Shop / product list", "quiz": "Skin quiz", "checkout": "Checkout",
          "order_confirm": "Order confirmation", "login": "Login page", "my_looks": "My Looks", "other": "Other page"}
@@ -131,9 +130,9 @@ def _flow_base(i: int, w: str, events: str = "events_clean") -> str:
               WHERE {w} AND {reached}),
         d AS (SELECT * FROM b WHERE NOT went_on),
         acts AS (SELECT e.session_id, e.ts, e.id, {_ACTION} AS action FROM {events} e JOIN d ON d.session_id = e.session_id
-                 WHERE NOT e.is_dup AND (e.event_key IS NOT NULL OR e.is_pageview) AND e.ts > d.step_ts),  -- every action is one of the two
+                 WHERE NOT e.is_dup AND e.ts > d.step_ts),
         gacts AS (SELECT e.session_id, e.ts, e.id, {_ACTION} AS action FROM {events} e JOIN b ON b.session_id = e.session_id
-                  WHERE b.went_on AND NOT e.is_dup AND (e.event_key IS NOT NULL OR e.is_pageview) AND e.ts > b.step_ts AND e.ts < b.next_ts)"""  # what those who went on did on the way
+                  WHERE b.went_on AND NOT e.is_dup AND e.ts > b.step_ts AND e.ts < b.next_ts)"""  # what those who went on did on the way
 
 
 _CAME_BACK = """FROM d JOIN orders_clean oc ON oc.is_valid AND oc.ts > d.step_ts AND oc.ts <= d.step_ts + INTERVAL 7 DAY
@@ -209,7 +208,8 @@ def funnel_flow(date_from: str | None = None, date_to: str | None = None, includ
         # the events of the sessions in range, read once: every query below uses this small copy instead of the whole events table
         run(f"""CREATE OR REPLACE TEMP TABLE ff_events AS SELECT e.session_id, e.ts, e.id, e.event_name, e.event_key, e.page_type, e.is_pageview, e.is_dup
                 FROM events_clean e WHERE e.session_id IN (SELECT s.session_id FROM sessions s WHERE {w})""", a)
-        return {"steps": [_flow_step(i, w, a, run) for i in range(len(_STEPS) - 1)]}
+        ordered = run(f"SELECT count(*) AS n FROM sessions s LEFT JOIN session_orders o ON o.session_id = s.session_id WHERE {w} AND {FLAG_ORDER}", a)[0]["n"]
+        return {"steps": [_flow_step(i, w, a, run) for i in range(len(_STEPS) - 1)], "ordered": ordered}
 
 
 def _chg(cur, prev):

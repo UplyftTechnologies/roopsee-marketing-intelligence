@@ -11,6 +11,7 @@ const Overview = lazy(() => import('./pages/Overview'))
 const PainPoints = lazy(() => import('./pages/PainPoints'))
 const Journeys = lazy(() => import('./pages/Journeys'))
 const Funnel = lazy(() => import('./pages/Funnel'))
+const ShopperFlow = lazy(() => import('./pages/ShopperFlow'))
 const Campaigns = lazy(() => import('./pages/Campaigns'))
 const Cohorts = lazy(() => import('./pages/Cohorts'))
 const Sessions = lazy(() => import('./pages/Sessions'))
@@ -44,6 +45,7 @@ const NAV = [
   ['prices', 'Price intelligence', 'trend', 'Compare Roopsee with Nykaa, Tira and Purplle', Prices, 'Catalog & pricing'],
   ['orders', 'Orders', 'receipt', 'Orders, payments and delivery', Orders, 'Sales & checkout'],
   ['funnel', 'Funnel & checkout', 'funnel', 'Where shoppers drop off', Funnel, 'Sales & checkout'],
+  ['flow', 'Shopper flow', 'split', 'What shoppers do between the purchase steps', ShopperFlow, 'Sales & checkout'],
   ['journeys', 'Journeys', 'route', 'Shopper journeys across purchase, login, quiz and support', Journeys, 'Sales & checkout'],
   ['basket', 'Basket & AOV', 'basket', 'What people buy and how to raise order value', Basket, 'Sales & checkout'],
   ['campaigns', 'Campaigns', 'megaphone', 'Which ads and sources are working', Campaigns, 'Acquisition'],
@@ -254,7 +256,7 @@ export default function App() {
   const dateless = tab === 'loyalty' || tab === 'audiences'
   // pages built on people or campaigns (not on visits) cannot be narrowed by device
   // the pages that show revenue and orders can count only paid sales
-  const salesApplies = ['home', 'performance', 'orders', 'basket', 'funnel'].includes(tab)
+  const salesApplies = ['home', 'performance', 'orders', 'basket', 'funnel', 'flow'].includes(tab)
   const deviceApplies = !isProducts && !['campaigns', 'cohorts', 'users', 'audiences', 'loyalty', 'meta', 'exclusions', 'data', 'dictionary', 'person'].includes(tab)
   const noDates = isProducts || dateless || ['exclusions', 'data', 'dictionary', 'person', 'session', 'order'].includes(tab)
   const job = meta?.job

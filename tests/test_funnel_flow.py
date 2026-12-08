@@ -26,11 +26,14 @@ class FunnelFlow(unittest.TestCase):
             event("b1", "10:00:00", "product_viewed", session="searcher"), event("b2", "10:01:00", search_term="Serum", session="searcher"),
             event("b3", "10:02:00", "added_to_wishlist", session="searcher"),
             event("c1", "10:00:00", "product_viewed", session="gone"),
+            event("c2", "10:03:00", "left_site_products", session="gone"), event("c3", "10:04:00", "slow_api", session="gone"),  # not things the person did
         ]
         extract._insert(con, "raw_event_log", extract._frame(events, RAW_SCHEMAS["raw_event_log"]), ignore=True)
         transform.run(con)
         with patch.object(core, "CON", con):
-            steps = funnel_flow()["steps"]
+            flow = funnel_flow()
+            steps = flow["steps"]
+            self.assertEqual(flow["ordered"], 0)
 
             def opened(group, kind, value=""):
                 spec = json.dumps({"step": 1, "group": group, "kind": kind, "value": value})

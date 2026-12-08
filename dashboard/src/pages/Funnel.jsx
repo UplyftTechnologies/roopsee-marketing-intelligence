@@ -1,13 +1,13 @@
 import { dt, inr, num, pct, useApi, useFilters, usePersisted } from '../api'
 import { Badge, Card, Chips, ExportBtn, Kpi, Loading, Table } from '../ui'
-import FunnelFlow, { STEP_FLAGS, sessionsOf } from './FunnelFlow'
+import { STEP_FLAGS, sessionsOf } from './FunnelFlow'
 
 const RAMP = ['var(--seq-250)', 'var(--seq-300)', 'var(--seq-350)', 'var(--seq-400)', 'var(--seq-500)', 'var(--seq-600)']
 const OUTCOME = {
   ordered: ['Ordered', 'good'], payment_abandoned: ['Abandoned at payment', 'serious'],
   checkout_abandoned: ['Left at checkout', 'warn'], address_only: ['Only entered address', ''],
 }
-const CHANNELS = ['All', 'Paid Google', 'Paid Meta', 'MyGate Partner', 'Organic Search', 'Organic Social', 'Direct', 'Referral']
+export const CHANNELS = ['All', 'Paid Google', 'Paid Meta', 'MyGate Partner', 'Organic Search', 'Organic Social', 'Direct', 'Referral']
 
 export default function Funnel() {
   const f = useFilters()
@@ -40,8 +40,6 @@ export default function Funnel() {
                   {num(ordered.sessions)} tracked sessions placed an order. The order database recorded <b>{num(d.actual_orders)} valid orders</b> across all channels in this date range.
                 </div>
               </Card>
-
-              <FunnelFlow channel={channel === 'All' ? undefined : channel} colors={RAMP} ordered={ordered.sessions} />
 
               <div className="grid g2">
                 <Card title="Skin quiz & login" sub="the quiz is the main lead magnet">
