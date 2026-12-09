@@ -94,13 +94,17 @@ def _slim_event(r: dict) -> dict:
     sid = (r.get("session_id") or "").strip() or flat.get("sessionId") or "unknown"
     ts = datetime.fromisoformat(r["created_at"]).astimezone(timezone.utc)
     detail = next((str(flat[k]) for k in ("productName", "item_name", "search_term", "order_id", "paymentMethod", "pincode") if flat.get(k)), None)
+    pin = next((str(flat[k]).strip() for k in ("pincode", "addressPincode", "deliveryPincode") if flat.get(k)), None)
+    delivery_city = next((str(flat[k]).strip() for k in ("deliveryCity", "addressCity", "shippingCity") if flat.get(k)), None)
+    delivery_state = next((str(flat[k]).strip() for k in ("deliveryState", "addressState", "shippingState") if flat.get(k)), None)
     return {"id": r["id"], "ts": ts, "session": sid, "name": r.get("event_name") or "",
             "visitor": (r.get("visitor_id") or "").strip() or flat.get("visitorId"),
             "user_id": (r.get("user_id") or "").strip().lower() or (str(flat.get("userId") or "").lower() or None),
             "user_name": None if str(r.get("user_name") or "").strip().lower() in ("", "guest") else r.get("user_name"), "page": r.get("page_link") or "", "referrer": (r.get("referrer") or flat.get("referrer") or ""),
             "device": r.get("device") or flat.get("device"), "browser": r.get("browser") or "",
             "city": r.get("city") or flat.get("city"), "region": r.get("region") or flat.get("region"),
-            "country": r.get("country") or flat.get("country"), "ip": r.get("ip_address") or flat.get("ip"), "detail": detail}
+            "country": r.get("country") or flat.get("country"), "ip": r.get("ip_address") or flat.get("ip"), "detail": detail,
+            "pincode": pin, "delivery_city": delivery_city, "delivery_state": delivery_state}
 
 
 def refresh(force: bool = False) -> dict:
@@ -245,6 +249,27 @@ def _source(first: dict) -> str:
     return ref.removeprefix("www.") if ref and "roopsee" not in ref else "direct"
 
 
+def _channel(first: dict) -> str:
+    """Approximate the Sessions channel from the live arrival URL and referrer."""
+    link = first["page"]
+    qs = {k: v[0].lower() for k, v in parse_qs(urlparse(link).query).items()} if link.startswith("http") else {}
+    src, medium = qs.get("utm_source", "").lower(), qs.get("utm_medium", "").lower()
+    src = {"ig": "instagram", "fb": "facebook"}.get(src, src)
+    if src == "mygate": return "MyGate Partner"
+    if src == "google" and (qs.get("gclid") or medium in ("cpc", "ppc", "paid")): return "Paid Google"
+    if src in ("instagram", "facebook") and (qs.get("fbclid") or medium.startswith("paid") or medium == "cpc"): return "Paid Meta"
+    if qs.get("gclid"): return "Paid Google"
+    if qs.get("fbclid"): return "Paid Meta"
+    if medium == "paid_partner": return "Paid Partner"
+    if src in ("instagram", "facebook", "youtube", "threads", "whatsapp"): return "Organic Social"
+    if src == "google": return "Organic Search"
+    raw_source = _source(first)
+    if raw_source == "direct": return "Direct"
+    if raw_source.startswith("google /"): return "Paid Google"
+    if raw_source.startswith(("facebook /", "instagram /")) and "paid" in raw_source: return "Paid Meta"
+    return "Referral"
+
+
 def _device(first: dict) -> str:
     if first["page"].startswith("Android app:"):
         return "App"
@@ -290,10 +315,14 @@ def attribution(content: str | None, term: str | None, campaign: str | None, dim
     that fits the ad set and has spent the most. What the link said is kept when Meta has no match."""
     d = dims or _dims()
     ad = None
+    match = "none" if not content else "unmatched"
     if content:
         ad = d["ads"].get(content)
+        if ad:
+            match = "id"
         if ad is None:
             cands = d["ads_by_name"].get(_norm(content), [])
+            match = "name" if len(cands) == 1 else "probable" if len(cands) > 1 else "unmatched"
             if len(cands) > 1 and term:
                 ts = d["adsets"].get(term) or next(iter(d["adsets_by_name"].get(_norm(term), [])), None)
                 fit = [a for a in cands if ts and a["adset_id"] == ts["adset_id"]] or cands
@@ -306,7 +335,8 @@ def attribution(content: str | None, term: str | None, campaign: str | None, dim
     camp = d["camps"].get(camp_id) if camp_id else None
     if camp is None and campaign:
         camp = d["camps"].get(campaign) or campaign
-    return {"campaign": camp, "adset": (adset or {}).get("name") or term, "ad": (ad or {}).get("name") or content}
+    return {"campaign": camp, "campaign_id": camp_id or campaign, "adset": (adset or {}).get("name") or term, "adset_id": (adset or {}).get("adset_id"),
+            "ad": (ad or {}).get("name") or content, "ad_id": (ad or {}).get("ad_id"), "ad_match": match}
 
 
 def _utm(evs: list[dict]) -> tuple:
@@ -342,6 +372,7 @@ def build_sessions(events: list[dict], now: datetime, include_excluded: bool = F
         pages = [e for e in evs if _is_pageview(e["name"])]
         cur = (pages[-1] if pages else last)["page"]
         ident = next((e for e in evs if e["user_name"] or e["user_id"]), None)
+        pins = next((e["pincode"] for e in evs if e.get("pincode")), None) or next((m.group(0) for e in evs if e["detail"] and (m := re.search(r"(?<!\d)\d{6}(?!\d)", e["detail"]))), None)
         age = (now - last["ts"]).total_seconds()
         active_s = sum(g for g in ((b["ts"] - a["ts"]).total_seconds() for a, b in zip(evs, evs[1:])) if g <= 1800)
         loc = ", ".join(x for x in (first["city"], first["region"]) if x)
@@ -349,8 +380,14 @@ def build_sessions(events: list[dict], now: datetime, include_excluded: bool = F
             "session_id": sid, "started_at": first["ts"].isoformat(), "last_at": last["ts"].isoformat(), "age_s": round(age), "live": age <= LIVE_S,
             "events": len(evs), "duration_s": round(active_s), "who": (ident["user_name"] if ident and ident["user_name"] else None) or ("Known user" if ident else "Visitor"),
             "known": bool(ident), "entry": _path(first["page"]), "current": _path(cur), "last_event": last["name"], "device": _device(first),
-            "place": loc or first["country"] or "", "source": _source(first), "stage": stage, "stage_name": STAGES[stage],
+            "place": loc or first["country"] or "", "source": _source(first), "channel": _channel(first), "stage": stage, "stage_name": STAGES[stage],
             "product_view": "product_view" in keys, "cart": "add_to_cart" in keys, "checkout": "checkout_view" in keys, "ordered": "order_placed" in keys,
+            "pay": "pay_started" in keys, "login": "login" in keys or any(e["user_id"] for e in evs), "login_now": "login" in keys, "quiz": "quiz_completed" in keys,
+            "search": "search" in keys, "roop": any(e["name"] == "assistant_opened" for e in evs), "roop_asked": any(e["name"] == "assistant_message_sent" for e in evs), "address": "address" in keys,
+            "location": bool(pins), "pincode": pins, "city": first["city"], "region": first["region"],
+            "delivery_city": next((e.get("delivery_city") for e in evs if e.get("delivery_city")), None),
+            "delivery_state": next((e.get("delivery_state") for e in evs if e.get("delivery_state")), None),
+            "landing": _path(first["page"]),
             "is_excluded": is_bad, "excluded_why": why.get(sid), **attribution(*_utm(evs), dims=dims),
         })
         if not is_bad:

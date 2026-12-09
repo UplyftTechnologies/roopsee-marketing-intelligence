@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { api, dur, num, pct, tod, usePersisted } from '../api'
 import { Badge, Card, Chips, ExportBtn, Kpi, Search, Skeleton, Table } from '../ui'
 import { SessionEventsTable } from '../components/profile'
+import FlagRow from '../components/FlagRow'
 
 const INTERVALS = [[5, '5 seconds'], [10, '10 seconds'], [30, '30 seconds'], [60, '1 minute'], [300, '5 minutes']]  // 10 seconds is the default
 const every = (s) => (s < 60 ? `${s}s` : `${s / 60}m`)
@@ -73,6 +74,9 @@ export default function RealTime() {
   const [showInternal, setShowInternal] = usePersisted('realtime.internal', false)
   const [only, setOnly] = usePersisted('realtime.only', 'all')
   const [search, setSearch] = useState('')
+  const [panel, setPanel] = usePersisted('realtime.filters.panel', false)
+  const [flags, setFlags] = usePersisted('realtime.filters.flags', {})
+  const [details, setDetails] = usePersisted('realtime.filters.details', {})
   const [open, setOpen] = useState(null)
   const [data, setData] = useState(null)
   const [err, setErr] = useState('')
@@ -106,23 +110,44 @@ export default function RealTime() {
   if (!data) return err ? <div className="banner err" role="alert">Could not load live events. {err} <button type="button" className="btn small" onClick={() => load(true)}>Try again</button></div> : <Skeleton />
   const k = data.kpis
   const q = search.trim().toLowerCase()
+  const setFlag = (key, state) => setFlags((old) => ({ ...old, [key]: state }))
+  const setDetail = (key) => (e) => setDetails((old) => ({ ...old, [key]: e.target.value }))
+  const actionKeys = [['product_view', 'Viewed a product'], ['cart', 'Added to cart'], ['checkout', 'Reached checkout'], ['pay', 'Started payment'], ['ordered', 'Ordered'], ['login', 'Known user'], ['login_now', 'Logged in this session'], ['quiz', 'Finished the quiz'], ['search', 'Searched'], ['roop', 'Opened Roop'], ['roop_asked', 'Asked Roop a question'], ['address', 'Saved an address'], ['location', 'Chose pincode / location']]
+  const detailFields = [['channel', 'Channel'], ['event', 'Had event'], ['campaign', 'Campaign'], ['adset', 'Ad set'], ['ad', 'Ad'], ['ad_match', 'Ad link'], ['landing', 'Landed on product'], ['pincode', 'Pincode'], ['region', 'Browsing region'], ['city', 'Browsing city'], ['delivery_state', 'Delivery state'], ['delivery_city', 'Delivery city']]
+  const flagMatch = (r, key) => {
+    const state = flags[key] || 'any'
+    if (state === 'any') return true
+    const has = key === 'location' ? Boolean(r.pincode) : Boolean(r[key])
+    return state === 'did' ? has : !has
+  }
+  const detailMatch = (r, key, value) => {
+    if (!value?.trim()) return true
+    const v = value.trim().toLowerCase()
+    const actual = ({ channel: r.channel, event: r.last_event, campaign: r.campaign_id || r.campaign, adset: r.adset_id || r.adset, ad: r.ad_id || r.ad, ad_match: r.ad_match, landing: r.landing, pincode: r.pincode, region: r.region, city: r.city, delivery_state: r.delivery_state, delivery_city: r.delivery_city })[key]
+    return key === 'event' || key === 'landing' ? String(actual || '').toLowerCase().includes(v) : String(actual || '').toLowerCase() === v
+  }
   const age = (r) => r.age_s + Math.max(0, (now - gotAt.current) / 1000)  // seconds since the last event, kept ticking between polls
+  const filteredSessions = data.sessions.filter((r) => actionKeys.every(([key]) => flagMatch(r, key)) && detailFields.every(([key]) => detailMatch(r, key, details[key])))
+  const choices = (key) => [...new Map(data.sessions.map((r) => {
+    const pair = ({ channel: [r.channel, r.channel], campaign: [r.campaign_id || r.campaign, r.campaign || r.campaign_id], adset: [r.adset_id || r.adset, r.adset || r.adset_id], ad: [r.ad_id || r.ad, r.ad || r.ad_id], pincode: [r.pincode, r.pincode], region: [r.region, r.region], city: [r.city, r.city], delivery_state: [r.delivery_state, r.delivery_state], delivery_city: [r.delivery_city, r.delivery_city] })[key]
+    return pair?.[0] ? [pair[0], pair[1]] : null
+  }).filter(Boolean)).entries()].sort((a, b) => String(a[1]).localeCompare(String(b[1])))
   const counts = {
-    live: data.sessions.filter((r) => r.live).length,
-    product_view: data.sessions.filter((r) => r.product_view).length,
-    cart: data.sessions.filter((r) => r.cart).length,
-    checkout: data.sessions.filter((r) => r.checkout).length,
-    ordered: data.sessions.filter((r) => r.ordered).length,
+    live: filteredSessions.filter((r) => r.live).length,
+    product_view: filteredSessions.filter((r) => r.product_view).length,
+    cart: filteredSessions.filter((r) => r.cart).length,
+    checkout: filteredSessions.filter((r) => r.checkout).length,
+    ordered: filteredSessions.filter((r) => r.ordered).length,
   }
   const filterOptions = [
-    { value: 'all', label: `All (${num(data.sessions.length)})` },
+    { value: 'all', label: `All (${num(filteredSessions.length)})` },
     { value: 'live', label: `Live (${num(counts.live)})` },
     { value: 'product_view', label: `Product viewed (${num(counts.product_view)})` },
     { value: 'cart', label: `Added to cart (${num(counts.cart)})` },
     { value: 'checkout', label: `Checkout (${num(counts.checkout)})` },
     { value: 'ordered', label: `Ordered (${num(counts.ordered)})` },
   ]
-  const rows = data.sessions.filter((r) => (only === 'all' || (only === 'live' && r.live) || (only === 'product_view' && r.product_view) || (only === 'cart' && r.cart) || (only === 'checkout' && r.checkout) || (only === 'ordered' && r.ordered))
+  const rows = filteredSessions.filter((r) => (only === 'all' || (only === 'live' && r.live) || (only === 'product_view' && r.product_view) || (only === 'cart' && r.cart) || (only === 'checkout' && r.checkout) || (only === 'ordered' && r.ordered))
     && (!q || [r.who, r.entry, r.current, r.place, r.source, r.campaign, r.adset, r.ad, r.device, r.session_id, r.last_event].some((v) => String(v || '').toLowerCase().includes(q))))
   const stale = data.as_of ? (now - new Date(data.as_of).getTime()) / 1000 : null
 
@@ -141,6 +166,35 @@ export default function RealTime() {
         </label>
         <button type="button" className="btn small" onClick={() => load(true)} disabled={loading}>Update now</button>
       </div>
+      <div className="chip-row">
+        <button type="button" className={`btn ${panel ? 'primary' : ''}`} aria-expanded={panel} onClick={() => setPanel(!panel)}>Session filters {panel ? '▴' : '▾'}</button>
+        {(Object.values(flags).some((v) => v !== 'any') || Object.values(details).some(Boolean)) && <button type="button" className="btn" onClick={() => { setFlags({}); setDetails({}) }}>Clear session filters</button>}
+      </div>
+      {panel && <Card title="Filter sessions" sub="Choose Did or Did not for actions, then narrow by source, ad, page, or place. Filters apply to today’s live sessions.">
+        <div className="filter-grid">
+          <div className="filter-group"><div className="filter-title">Shopping</div>{actionKeys.slice(0, 5).map(([key, label]) => <FlagRow key={key} label={label} state={flags[key] || 'any'} onChange={(v) => setFlag(key, v)} />)}</div>
+          <div className="filter-group"><div className="filter-title">Account & engagement</div>{actionKeys.slice(5, 10).map(([key, label]) => <FlagRow key={key} label={label} state={flags[key] || 'any'} onChange={(v) => setFlag(key, v)} />)}</div>
+          <div className="filter-group"><div className="filter-title">Assistant & delivery</div>{actionKeys.slice(10).map(([key, label]) => <FlagRow key={key} label={label} state={flags[key] || 'any'} onChange={(v) => setFlag(key, v)} />)}</div>
+          <div className="filter-group" style={{ gridColumn: '1 / -1' }}>
+            <div className="filter-title">Source & place</div>
+            <div className="lv-filter-details">
+              {detailFields.map(([key, label]) => (
+                <label key={key} className="flag-row">
+                  <span className="flag-name">{label}</span>
+                  {['event', 'landing'].includes(key) ? (
+                    <input className="field" value={details[key] || ''} onChange={setDetail(key)} aria-label={label} placeholder={`Filter ${label.toLowerCase()}`} />
+                  ) : (
+                    <select className="field" value={details[key] || ''} onChange={setDetail(key)} aria-label={label}>
+                      <option value="">{key === 'ad_match' ? 'Any' : `All ${label.toLowerCase()}s`}</option>
+                      {(key === 'ad_match' ? [['id', 'Exact ad id'], ['name', 'Matched by name'], ['probable', 'Probable'], ['unmatched', 'No ad matches'], ['none', 'No ad in the link']] : choices(key)).map(([v, text]) => <option key={v} value={v}>{text}</option>)}
+                    </select>
+                  )}
+                </label>
+              ))}
+            </div>
+          </div>
+        </div>
+      </Card>}
       {(data.feed_error || err || (stale != null && stale > Math.max(60, secs * 3) && live)) && (
         <div className="banner err" role="alert">The live feed is behind{data.feed_error ? `: ${data.feed_error}` : err ? `: ${err}` : ''}. Showing what was last received{stale != null ? ` (${ago(stale)})` : ''}.</div>
       )}
