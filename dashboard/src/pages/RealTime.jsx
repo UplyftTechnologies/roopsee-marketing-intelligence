@@ -107,7 +107,22 @@ export default function RealTime() {
   const k = data.kpis
   const q = search.trim().toLowerCase()
   const age = (r) => r.age_s + Math.max(0, (now - gotAt.current) / 1000)  // seconds since the last event, kept ticking between polls
-  const rows = data.sessions.filter((r) => (only === 'all' || (only === 'live' && r.live) || (only === 'cart' && r.cart && !r.ordered) || (only === 'ordered' && r.ordered))
+  const counts = {
+    live: data.sessions.filter((r) => r.live).length,
+    product_view: data.sessions.filter((r) => r.product_view).length,
+    cart: data.sessions.filter((r) => r.cart).length,
+    checkout: data.sessions.filter((r) => r.checkout).length,
+    ordered: data.sessions.filter((r) => r.ordered).length,
+  }
+  const filterOptions = [
+    { value: 'all', label: `All (${num(data.sessions.length)})` },
+    { value: 'live', label: `Live (${num(counts.live)})` },
+    { value: 'product_view', label: `Product viewed (${num(counts.product_view)})` },
+    { value: 'cart', label: `Added to cart (${num(counts.cart)})` },
+    { value: 'checkout', label: `Checkout (${num(counts.checkout)})` },
+    { value: 'ordered', label: `Ordered (${num(counts.ordered)})` },
+  ]
+  const rows = data.sessions.filter((r) => (only === 'all' || (only === 'live' && r.live) || (only === 'product_view' && r.product_view) || (only === 'cart' && r.cart) || (only === 'checkout' && r.checkout) || (only === 'ordered' && r.ordered))
     && (!q || [r.who, r.entry, r.current, r.place, r.source, r.campaign, r.adset, r.ad, r.device, r.session_id, r.last_event].some((v) => String(v || '').toLowerCase().includes(q))))
   const stale = data.as_of ? (now - new Date(data.as_of).getTime()) / 1000 : null
 
@@ -133,8 +148,8 @@ export default function RealTime() {
       <div className="kpis">
         <Kpi label="Live now" value={num(k.live)} note={`active in the last ${Math.round(data.live_window_s / 60)} min`} onClick={() => setOnly('live')} hint="Show live sessions" />
         <Kpi label="Sessions today" value={num(k.sessions)} note={`${num(k.people)} people`} onClick={() => setOnly('all')} hint="Show all sessions" />
-        <Kpi label="Added to cart" value={num(k.carts)} note={`${pct(k.sessions ? k.carts / k.sessions : 0, 1)} of sessions`} onClick={() => setOnly('cart')} hint="Sessions with a cart that did not order" />
-        <Kpi label="Reached checkout" value={num(k.checkouts)} note={`${pct(k.sessions ? k.checkouts / k.sessions : 0, 1)} of sessions`} />
+        <Kpi label="Added to cart" value={num(k.carts)} note={`${pct(k.sessions ? k.carts / k.sessions : 0, 1)} of sessions`} onClick={() => setOnly('cart')} hint="Show sessions that added to cart" />
+        <Kpi label="Reached checkout" value={num(k.checkouts)} note={`${pct(k.sessions ? k.checkouts / k.sessions : 0, 1)} of sessions`} onClick={() => setOnly('checkout')} hint="Show sessions that reached checkout" />
         <Kpi label="Orders placed" value={num(k.orders)} note={`${pct(k.sessions ? k.orders / k.sessions : 0, 2)} of sessions`} onClick={() => setOnly('ordered')} hint="Show sessions that ordered" />
       </div>
 
@@ -145,7 +160,7 @@ export default function RealTime() {
           <label className="muted lv-ctl" title="Staff, test, developer and bot traffic is hidden by default, like on the other pages">
             <input type="checkbox" checked={showInternal} onChange={(e) => setShowInternal(e.target.checked)} /> Include internal / test
           </label>
-          <Chips value={only} onChange={setOnly} options={[{ value: 'all', label: 'All' }, { value: 'live', label: 'Live' }, { value: 'cart', label: 'Cart, no order' }, { value: 'ordered', label: 'Ordered' }]} />
+          <Chips value={only} onChange={setOnly} options={filterOptions} />
         </div>
         <Table id="realtime.sessions.v3" rows={rows} rowId={(r) => r.session_id} onRow={(r) => setOpen(r.session_id)}
           rowClass={(r) => `${r.is_excluded ? 'excluded' : ''} ${r.live ? 'lv-live' : ''}`} empty={only === 'all' && !q ? 'No sessions yet today.' : 'No sessions match. Try another filter or clear the search.'}

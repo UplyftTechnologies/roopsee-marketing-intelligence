@@ -23,7 +23,7 @@ PAGE = 1000
 OVERLAP = timedelta(seconds=45)  # events can be stored a little out of order: always re-read the last 45 seconds
 MIN_GAP_S = 3.0                  # several open tabs never hit Supabase more often than this
 LIVE_S = 300                     # a session with an event in the last 5 minutes is "live"
-MAX_SESSIONS = 600               # rows sent to the page (newest activity first); the totals still count every session
+MAX_SESSIONS = 1500               # rows sent to the page (newest activity first); the totals still count every session
 COLUMNS = ("id,session_id,visitor_id,user_id,user_name,event_name,page_link,referrer,device,browser,city,region,country,ip_address,"
            "created_at,value,extra_data")
 
@@ -350,7 +350,7 @@ def build_sessions(events: list[dict], now: datetime, include_excluded: bool = F
             "events": len(evs), "duration_s": round(active_s), "who": (ident["user_name"] if ident and ident["user_name"] else None) or ("Known user" if ident else "Visitor"),
             "known": bool(ident), "entry": _path(first["page"]), "current": _path(cur), "last_event": last["name"], "device": _device(first),
             "place": loc or first["country"] or "", "source": _source(first), "stage": stage, "stage_name": STAGES[stage],
-            "cart": "add_to_cart" in keys, "checkout": "checkout_view" in keys, "ordered": "order_placed" in keys,
+            "product_view": "product_view" in keys, "cart": "add_to_cart" in keys, "checkout": "checkout_view" in keys, "ordered": "order_placed" in keys,
             "is_excluded": is_bad, "excluded_why": why.get(sid), **attribution(*_utm(evs), dims=dims),
         })
         if not is_bad:
