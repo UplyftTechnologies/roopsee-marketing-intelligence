@@ -21,6 +21,7 @@ const SpeedPage = lazy(() => import('./pages/SpeedPage'))
 const Products = lazy(() => import('./pages/Products'))
 const Prices = lazy(() => import('./pages/Prices'))
 const Procurement = lazy(() => import('./pages/Procurement'))
+const RealTime = lazy(() => import('./pages/RealTime'))
 const Events = lazy(() => import('./pages/Events'))
 const Logins = lazy(() => import('./pages/Logins'))
 const Chats = lazy(() => import('./pages/Chats'))
@@ -42,6 +43,7 @@ const Dictionary = lazy(() => import('./pages/Dictionary'))
 const NAV = [
   ['home', 'Home', 'home', 'What matters right now', Home, ''],
   ['performance', 'Performance', 'chart', 'Traffic, orders and trends over time', Overview, 'Overview'],
+  ['realtime', 'Real Time', 'pulse', "Live sessions from today's events", RealTime, 'Overview'],
   ['products', 'Products', 'tag', 'Roopsee catalog and offer prices', Products, 'Catalog & pricing'],
   ['prices', 'Price intelligence', 'trend', 'Compare Roopsee with Nykaa, Tira and Purplle', Prices, 'Catalog & pricing'],
   ['procurement', 'Procurement', 'tag', 'Where to source each product for less', Procurement, 'Catalog & pricing'],
@@ -254,13 +256,13 @@ export default function App() {
   const railActive = tab === 'person' ? 'users' : tab === 'session' ? 'sessions' : tab === 'order' ? 'orders' : tab
   const Page = cur[4]
   const isProducts = tab === 'products'
-  const showEventFreshness = !isProducts && tab !== 'prices' && tab !== 'procurement'
+  const showEventFreshness = !isProducts && tab !== 'prices' && tab !== 'procurement' && tab !== 'realtime'
   const dateless = tab === 'loyalty' || tab === 'audiences'
   // pages built on people or campaigns (not on visits) cannot be narrowed by device
   // the pages that show revenue and orders can count only paid sales
   const salesApplies = ['home', 'performance', 'orders', 'basket', 'funnel', 'flow'].includes(tab)
-  const deviceApplies = !isProducts && !['campaigns', 'cohorts', 'users', 'audiences', 'loyalty', 'meta', 'exclusions', 'data', 'dictionary', 'person'].includes(tab)
-  const noDates = isProducts || dateless || ['exclusions', 'data', 'dictionary', 'person', 'session', 'order'].includes(tab)
+  const deviceApplies = !isProducts && !['campaigns', 'cohorts', 'users', 'audiences', 'loyalty', 'realtime', 'meta', 'exclusions', 'data', 'dictionary', 'person'].includes(tab)
+  const noDates = isProducts || dateless || ['realtime', 'exclusions', 'data', 'dictionary', 'person', 'session', 'order'].includes(tab)
   const job = meta?.job
   const c = meta?.counts
   const tc = meta?.tracking_change
@@ -276,7 +278,7 @@ export default function App() {
     deviceApplies && deviceType && [DEVICE_OPTIONS.find(([key]) => key === deviceType)?.[1] || deviceType, () => setDeviceType('')],
     salesApplies && salesBasis && [SALES_OPTIONS.find(([key]) => key === salesBasis)?.[1] || salesBasis, () => setSalesBasis('')],
   ].filter(Boolean)
-  const showReportFilters = !isProducts && !['exclusions', 'data', 'dictionary', 'person', 'session', 'order'].includes(tab)
+  const showReportFilters = !isProducts && !['realtime', 'exclusions', 'data', 'dictionary', 'person', 'session', 'order'].includes(tab)
   const startRefresh = async () => {
     setStartingRefresh(true)
     setRefreshError('')

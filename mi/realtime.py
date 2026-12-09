@@ -1,0 +1,318 @@
+"""Real Time: today's sessions, built live from Supabase `event_log` (not from the local DuckDB copy, which only moves on Refresh).
+
+Read-only: it uses the same GET-only client as the extract. The API keeps today's events in memory and, on each request, pulls only what is
+new (a small overlap is re-read and removed by event id). The day is the IST calendar day; at midnight the memory starts again.
+The exclusion rules (internal / test / bot traffic) are applied to the raw rows here, so the page matches the other pages' "hide internal" default.
+"""
+import re
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+from urllib.parse import parse_qs, urlparse
+
+from fastapi import HTTPException
+
+from .core import app, q
+from .payload import flat_payload
+from .supa import ReadOnlySupabase
+
+IST = timezone(timedelta(hours=5, minutes=30))
+PAGE = 1000
+OVERLAP = timedelta(seconds=45)  # events can be stored a little out of order: always re-read the last 45 seconds
+MIN_GAP_S = 3.0                  # several open tabs never hit Supabase more often than this
+LIVE_S = 300                     # a session with an event in the last 5 minutes is "live"
+MAX_SESSIONS = 600               # rows sent to the page (newest activity first); the totals still count every session
+COLUMNS = ("id,session_id,visitor_id,user_id,user_name,event_name,page_link,referrer,device,browser,city,region,country,ip_address,"
+           "created_at,value,extra_data")
+
+# ---------------------------------------------------------------- what an event means (a port of event_key() in transform.py)
+_KEYS = {
+    "order_placed": "order_placed", "page_viewed_checkout_success": "order_placed",
+    "clicked_pay_now": "pay_started", "payment_started": "pay_started", "payment_success": "pay_started",
+    "page_viewed_checkout": "checkout_view", "page_view_checkout": "checkout_view", "clicked_checkout": "checkout_view",
+    "clicked_checkout_cart_drawer": "checkout_view", "clicked_my_cart_login_to_checkout": "checkout_view",
+    "address_field_filled": "address", "clicked_save_address": "address", "delivery_location_set": "address",
+    "payment_cancelled": "payment_failed", "payment_failed": "payment_failed",
+    "add_to_cart": "add_to_cart", "clicked_buy_now_product_detail": "add_to_cart", "clicked_buy_bundle": "add_to_cart",
+    "view_cart": "view_cart", "clicked_open_cart": "view_cart", "clicked_open_cart_navbar": "view_cart", "clicked_view_cart": "view_cart",
+    "page_viewed_product_detail": "product_view", "page_view_product_detail": "product_view", "product_viewed": "product_view",
+    "quiz_completed": "quiz_completed", "quiz_submited": "quiz_completed", "quiz_started": "quiz_started",
+    "login_successful": "login", "otp_verified": "login", "existing_user_login": "login",
+    "search_performed": "search", "assistant_opened": "assistant", "assistant_message_sent": "assistant",
+}
+KEY_LABEL = {"order_placed": "Ordered", "pay_started": "Payment", "checkout_view": "Checkout", "add_to_cart": "Added to cart",
+             "product_view": "Viewed product", "search": "Searched", "login": "Logged in", "quiz_completed": "Quiz done",
+             "assistant": "Asked Roop"}
+# furthest step reached, highest wins
+_STAGE = {"product_view": 1, "add_to_cart": 2, "view_cart": 2, "checkout_view": 3, "address": 3, "pay_started": 4, "order_placed": 5}
+STAGES = ["Browsing", "Product", "Cart", "Checkout", "Payment", "Ordered"]
+
+
+def event_key(name: str | None) -> str | None:
+    n = name or ""
+    if n in _KEYS:
+        return _KEYS[n]
+    if n.startswith("clicked_add_to_cart"):
+        return "add_to_cart"
+    if n.startswith("page_view_products_"):
+        return "product_view"
+    return None
+
+
+def _is_pageview(n: str) -> bool:
+    return n in ("page_viewed", "page_view") or n.startswith("page_view_")
+
+
+# ---------------------------------------------------------------- reading Supabase
+_lock = threading.Lock()
+_rt_state = {"day": None, "events": {}, "cursor": None, "pulled_at": 0.0, "error": None, "as_of": None}
+
+
+def _day_start(now: datetime | None = None) -> datetime:
+    n = (now or datetime.now(IST)).astimezone(IST)
+    return n.replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def _fetch(sb, start: datetime) -> list[dict]:
+    """Every event with created_at >= start, paged by created_at."""
+    out, cursor = [], start
+    while True:
+        rows = sb.select("event_log", {"select": COLUMNS, "created_at": f"gte.{cursor.isoformat()}", "order": "created_at.asc,id.asc", "limit": PAGE})
+        out.extend(rows)
+        if len(rows) < PAGE:
+            return out
+        last = datetime.fromisoformat(rows[-1]["created_at"])
+        first = datetime.fromisoformat(rows[0]["created_at"])
+        cursor = last if last > first else last + timedelta(microseconds=1)
+
+
+def _slim_event(r: dict) -> dict:
+    """What the page needs from one row (the payload is read once and not kept)."""
+    flat = flat_payload(r.get("extra_data"), r.get("value"))
+    sid = (r.get("session_id") or "").strip() or flat.get("sessionId") or "unknown"
+    ts = datetime.fromisoformat(r["created_at"]).astimezone(timezone.utc)
+    detail = next((str(flat[k]) for k in ("productName", "item_name", "search_term", "order_id", "paymentMethod", "pincode") if flat.get(k)), None)
+    return {"id": r["id"], "ts": ts, "session": sid, "name": r.get("event_name") or "",
+            "visitor": (r.get("visitor_id") or "").strip() or flat.get("visitorId"),
+            "user_id": (r.get("user_id") or "").strip().lower() or (str(flat.get("userId") or "").lower() or None),
+            "user_name": None if str(r.get("user_name") or "").strip().lower() in ("", "guest") else r.get("user_name"), "page": r.get("page_link") or "", "referrer": (r.get("referrer") or flat.get("referrer") or ""),
+            "device": r.get("device") or flat.get("device"), "browser": r.get("browser") or "",
+            "city": r.get("city") or flat.get("city"), "region": r.get("region") or flat.get("region"),
+            "country": r.get("country") or flat.get("country"), "ip": r.get("ip_address") or flat.get("ip"), "detail": detail}
+
+
+def refresh(force: bool = False) -> dict:
+    """Pull what is new since the last call (at most every MIN_GAP_S). Returns the in-memory state."""
+    with _lock:
+        now = time.monotonic()
+        today = _day_start()
+        if _rt_state["day"] != today.date():
+            _rt_state.update(day=today.date(), events={}, cursor=None, as_of=None, error=None, pulled_at=0.0)
+        if not force and now - _rt_state["pulled_at"] < MIN_GAP_S and _rt_state["as_of"]:
+            return _rt_state
+        start = today if _rt_state["cursor"] is None else max(today, _rt_state["cursor"] - OVERLAP)
+        try:
+            rows = _fetch(ReadOnlySupabase(), start)
+        except Exception as e:  # keep showing what we have; the page says the feed is behind
+            _rt_state["error"] = str(e)[:200]
+            _rt_state["pulled_at"] = now
+            return _rt_state
+        ev = _rt_state["events"]
+        for r in rows:
+            if r["id"] not in ev:
+                ev[r["id"]] = _slim_event(r)
+        if ev:
+            _rt_state["cursor"] = max(e["ts"] for e in ev.values()).astimezone(IST)
+        else:
+            _rt_state["cursor"] = today
+        _rt_state.update(error=None, pulled_at=now, as_of=datetime.now(IST))
+        return _rt_state
+
+
+# ---------------------------------------------------------------- hiding internal / test / bot traffic
+_BOT = re.compile(r"\bbot\b|bot/|crawler|spider|headless|externalads|facebookexternalhit|lighthouse|pagespeed|pingdom", re.I)
+
+
+def _host(link: str) -> str:
+    m = re.match(r"^https?://([^/?#]+)", link or "", re.I)
+    return m.group(1).lower() if m else ("app.roopsee" if (link or "").startswith("Android app:") else "")
+
+
+def _path(link: str) -> str:
+    if (link or "").startswith("Android app:"):
+        return re.sub(r"[?#].*$", "", link[12:].strip()) or "/"
+    m = re.match(r"^https?://[^/?#]+(/[^?#]*)?", link or "", re.I)
+    return (m.group(1) if m and m.group(1) else "/")
+
+
+def _rules() -> list[tuple[str, str]]:
+    try:
+        return [(r["kind"], str(r["v"]).strip().lower()) for r in q("SELECT kind, lower(trim(value)) AS v FROM exclusions WHERE active AND trim(value) <> ''")]
+    except Exception:  # no local database yet: only the built-in checks below apply
+        return []
+
+
+def _hit(e: dict, kind: str, v: str) -> tuple[bool, bool]:
+    """(matches, hides the whole visitor) for one rule on one event."""
+    low = lambda x: str(x or "").strip().lower()  # noqa: E731
+    if kind == "name":
+        return low(e["user_name"]) == v, True
+    if kind == "ip":
+        ip = str(e["ip"] or "")
+        return (ip.startswith(v[:-1]) if v.endswith("*") else ip == v), False
+    if kind == "session_id":
+        return low(e["session"]) == v, False
+    if kind == "user_id":
+        return low(e["user_id"]) == v, True
+    if kind == "visitor_id":
+        return low(e["visitor"]) == v, True
+    if kind == "host":
+        return _host(e["page"]) == v, False
+    if kind in ("country", "region", "city"):
+        return low(e[kind]) == v, False
+    if kind == "device":
+        return low(e["device"]) == v, False
+    if kind == "browser":
+        return low(e["browser"]) == v, False
+    if kind == "any_text":
+        blob = "|".join(low(e[k]) for k in ("user_name", "ip", "session", "visitor", "user_id", "page", "city"))
+        return v in blob, True
+    if kind == "rule":
+        if v == "dev_hosts":
+            h = _host(e["page"])
+            return h.endswith(".vercel.app") or h.startswith("localhost") or h.startswith("127."), False
+        if v == "admin_pages":
+            return _path(e["page"]).startswith("/admin"), True
+        if v == "crawler_ua":
+            return bool(_BOT.search(e["browser"] or "")), False
+        if v == "non_india":
+            c = low(e["country"])
+            return bool(c) and c not in ("in", "india"), False
+    return False, False  # phone / email / channel / role rules need the stitched identity: the other pages still apply them
+
+
+def _excluded(events: list[dict]) -> tuple[set, dict]:
+    """(sessions to hide, reason per session). A rule that names a person hides all of that visitor's sessions today."""
+    rules = _rules()
+    bad_s, bad_v, why = set(), set(), {}
+    for e in events:
+        for kind, v in rules:
+            hit, by_visitor = _hit(e, kind, v)
+            if hit:
+                bad_s.add(e["session"])
+                why.setdefault(e["session"], f"{kind}:{v}")
+                if by_visitor and e["visitor"]:
+                    bad_v.add(e["visitor"])
+    if bad_v:
+        for e in events:
+            if e["visitor"] in bad_v and e["session"] not in bad_s:
+                bad_s.add(e["session"])
+                why[e["session"]] = "same visitor as an excluded one"
+    return bad_s, why
+
+
+# ---------------------------------------------------------------- building sessions
+def _dedupe(evs: list[dict]) -> list[dict]:
+    """Drop the same action repeated within 2 seconds on the same page (the tracker often fires twice), like the other pages do."""
+    out, last = [], {}
+    for e in evs:
+        k = (e["name"], e["page"], e["detail"])
+        p = last.get(k)
+        if p is not None and (e["ts"] - p).total_seconds() < 2:
+            continue
+        last[k] = e["ts"]
+        out.append(e)
+    return out
+
+
+def _source(first: dict) -> str:
+    link = first["page"]
+    qs = {k: v[0] for k, v in parse_qs(urlparse(link).query).items()} if link.startswith("http") else {}
+    src = (qs.get("utm_source") or "").lower()
+    if src in ("ig",):
+        src = "instagram"
+    elif src == "fb":
+        src = "facebook"
+    if src:
+        return f"{src} / {(qs.get('utm_medium') or '').lower() or '-'}"
+    if "gclid" in qs:
+        return "google / cpc"
+    if "fbclid" in qs:
+        return "facebook / paid_social"
+    ref = _host(first["referrer"]) if first["referrer"].startswith("http") else ""
+    return ref.removeprefix("www.") if ref and "roopsee" not in ref else "direct"
+
+
+def _device(first: dict) -> str:
+    if first["page"].startswith("Android app:"):
+        return "App"
+    return {"mobile": "Mobile web", "desktop": "Desktop web", "tablet": "Tablet web"}.get(str(first["device"] or "").lower(), "Unknown")
+
+
+def build_sessions(events: list[dict], now: datetime, include_excluded: bool = False) -> dict:
+    by: dict[str, list[dict]] = {}
+    for e in sorted(events, key=lambda x: (x["ts"], x["id"])):
+        by.setdefault(e["session"], []).append(e)
+    bad, why = _excluded(events)
+    rows, hidden = [], 0
+    k = {"sessions": 0, "live": 0, "events": 0, "carts": 0, "checkouts": 0, "orders": 0, "people": 0}
+    people = set()
+    for sid, raw in by.items():
+        is_bad = sid in bad
+        if is_bad and not include_excluded:
+            hidden += 1
+            continue
+        evs = _dedupe(raw)
+        first, last = evs[0], evs[-1]
+        keys = {event_key(e["name"]) for e in evs} - {None}
+        stage = max([_STAGE.get(x, 0) for x in keys] or [0])
+        pages = [e for e in evs if _is_pageview(e["name"])]
+        cur = (pages[-1] if pages else last)["page"]
+        ident = next((e for e in evs if e["user_name"] or e["user_id"]), None)
+        age = (now - last["ts"]).total_seconds()
+        active_s = sum(g for g in ((b["ts"] - a["ts"]).total_seconds() for a, b in zip(evs, evs[1:])) if g <= 1800)
+        loc = ", ".join(x for x in (first["city"], first["region"]) if x)
+        rows.append({
+            "session_id": sid, "started_at": first["ts"].isoformat(), "last_at": last["ts"].isoformat(), "age_s": round(age), "live": age <= LIVE_S,
+            "events": len(evs), "duration_s": round(active_s), "who": (ident["user_name"] if ident and ident["user_name"] else None) or ("Known user" if ident else "Visitor"),
+            "known": bool(ident), "entry": _path(first["page"]), "current": _path(cur), "last_event": last["name"], "device": _device(first),
+            "place": loc or first["country"] or "", "source": _source(first), "stage": stage, "stage_name": STAGES[stage],
+            "cart": "add_to_cart" in keys, "checkout": "checkout_view" in keys, "ordered": "order_placed" in keys,
+            "is_excluded": is_bad, "excluded_why": why.get(sid),
+        })
+        if not is_bad:
+            k["sessions"] += 1
+            k["live"] += age <= LIVE_S
+            k["events"] += len(evs)
+            k["carts"] += "add_to_cart" in keys
+            k["checkouts"] += "checkout_view" in keys
+            k["orders"] += "order_placed" in keys
+            people.add(first["visitor"] or sid)
+    k["people"] = len(people)
+    rows.sort(key=lambda r: r["last_at"], reverse=True)
+    return {"kpis": k, "hidden_sessions": hidden, "total": len(rows), "sessions": rows[:MAX_SESSIONS]}
+
+
+# ---------------------------------------------------------------- API
+@app.get("/api/realtime")
+def realtime(include_excluded: bool = False, refresh_now: bool = False):
+    st = refresh(force=refresh_now)
+    now = datetime.now(timezone.utc)
+    with _lock:
+        events = list(st["events"].values())
+        as_of, err = st["as_of"], st["error"]
+    out = build_sessions(events, now, include_excluded)
+    return {"day": str(_day_start().date()), "as_of": as_of.isoformat() if as_of else None, "feed_error": err, "live_window_s": LIVE_S,
+            "stages": STAGES, "server_now": now.isoformat(), **out}
+
+
+@app.get("/api/realtime/session")
+def realtime_session(session_id: str):
+    st = refresh()
+    with _lock:
+        evs = [e for e in st["events"].values() if e["session"] == session_id]
+    if not evs:
+        raise HTTPException(404, "No events for this session today")
+    evs = _dedupe(sorted(evs, key=lambda x: (x["ts"], x["id"])))
+    return {"session_id": session_id, "events": [{"id": e["id"], "ts": e["ts"].isoformat(), "event_name": e["name"], "key": KEY_LABEL.get(event_key(e["name"]) or ""),
+                                                  "path": _path(e["page"]), "detail": e["detail"]} for e in reversed(evs)]}

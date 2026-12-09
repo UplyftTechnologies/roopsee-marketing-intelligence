@@ -15,6 +15,7 @@ Supabase (production, READ-ONLY REST)
 mi/core.py         the app, database helpers, shared helpers        mi/acquisition.py  campaigns, ad tagging health
 mi/system.py       status, refresh jobs, data health                mi/people.py       profiles, users, cohorts, retention, audiences
 mi/overview.py     overview, funnel, report table, insights         mi/sessions.py     session list, filters, one session
+mi/realtime.py     today's sessions, live from Supabase (Real Time page)
 mi/orders.py       orders, order analytics, basket lab              mi/exclusions.py   hide internal / test / bot traffic
 mi/meta_ads.py     Meta Ads joined to sessions and orders           mi/alerts.py       what changed this week, weekly summary
 mi/payload.py      which event payload fields are kept              tests/             safety checks (see "Tests")
@@ -121,6 +122,14 @@ filters for placement, app, audience, image or video, campaign, ad set and ad. I
 **Meta Ads → Performance map** draws every ad that spent in the dates as its picture, by spend (across) and a measure you choose (up): web visits, quiz, funnel, clicks,
 engagement, rates and costs (`dashboard/src/pages/map/metrics.js`), filters by campaign, ad set, ad type and active ads, and a daily chart for the ad you click. It needs the Meta sync (`META_ACCESS_TOKEN`);
 ad types come from the creative (`mi/meta_map.py`). Both axes have a Log / Linear switch (`dashboard/src/pages/map/layout.js`).
+
+## Real Time (Overview → Real Time)
+
+Today's visits as they happen, grouped by session. Unlike every other page it does **not** read the local copy: `mi/realtime.py` asks Supabase `event_log`
+directly (the same read-only, GET-only client), keeps today's events in memory and, every 10 seconds, pulls only the new ones. The first load of the day
+takes about 15 seconds; later updates about 1 second. The day is the IST calendar day, the date picker does not apply, and internal / test / bot traffic is
+hidden by default (tick **Show internal / test traffic** to see it). A session is **live** when its last event is under 5 minutes old. Repeats of the same action
+within 2 seconds count once. Phone / email / channel exclusion rules need the stitched identity, so they only apply on the other pages after a Refresh.
 
 ## From a pain point to the visits
 

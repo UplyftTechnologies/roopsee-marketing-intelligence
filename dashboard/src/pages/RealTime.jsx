@@ -1,0 +1,175 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { api, dur, num, pct, tod, usePersisted } from '../api'
+import { Badge, Card, Chips, ExportBtn, Kpi, Search, Skeleton, Table } from '../ui'
+
+const INTERVALS = [[5, '5 seconds'], [10, '10 seconds'], [30, '30 seconds'], [60, '1 minute'], [300, '5 minutes']]  // 10 seconds is the default
+const every = (s) => (s < 60 ? `${s}s` : `${s / 60}m`)
+const STAGE_TONE = ['', '', 'warn', 'warn', 'warn', 'good']
+const ago = (s) => (s < 60 ? `${Math.max(0, Math.round(s))}s ago` : s < 3600 ? `${Math.floor(s / 60)}m ago` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m ago`)
+const pretty = (p) => { try { return decodeURIComponent(p || '') } catch { return p || '' } }
+const title = (t) => t.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+const PAGES = { '/': 'Home', '/products': 'Shop', '/shop-products': 'Shop', '/checkout': 'Checkout', '/cart': 'Cart', '/login': 'Login', '/skin-quiz': 'Skin quiz', '/order-confirm': 'Order confirmed' }
+/** A page path in plain words: "/products/vitamin-c-serum" -> "Product · Vitamin C Serum". */
+const pageName = (p) => {
+  const x = pretty(p).replace(/\/+$/, '') || '/'
+  if (PAGES[x]) return PAGES[x]
+  const m = /^\/products\/(.+)$/.exec(x)
+  return m ? `Product · ${title(m[1])}` : x
+}
+const STAGES = ['Browsing', 'Product', 'Cart', 'Checkout', 'Payment', 'Ordered']
+/** Six small steps, filled up to the furthest one the visitor reached. */
+const Steps = ({ n }) => (
+  <span className={`lv-steps${n === 5 ? ' done' : ''}`} title={`Furthest step: ${STAGES[n]}`}>
+    {STAGES.map((l, i) => <i key={l} className={i <= n ? 'on' : ''} />)}<span>{STAGES[n]}</span>
+  </span>
+)
+
+/** Pop-up with the events of one session today, newest first. Closes with Esc, the Close button or a click outside. */
+function SessionPopup({ s, onClose }) {
+  const [rows, setRows] = useState(null)
+  const [err, setErr] = useState('')
+  useEffect(() => {
+    let off = false
+    api('/realtime/session', { params: { session_id: s.session_id } }).then((d) => { if (!off) setRows(d.events) }).catch((e) => { if (!off) setErr(e.message) })
+    return () => { off = true }
+  }, [s.session_id])
+  useEffect(() => {
+    const key = (e) => { if (e.key === 'Escape') onClose() }
+    document.addEventListener('keydown', key)
+    return () => document.removeEventListener('keydown', key)
+  }, [onClose])
+  return createPortal(
+    <div className="lv-back" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
+      <div className="card lv-modal" role="dialog" aria-modal="true" aria-label="Session events">
+        <div className="row-between" style={{ gap: 12, marginBottom: 10 }}>
+          <div>
+            <div style={{ fontSize: 16 }}><b>{s.who}</b> {s.live && <Badge tone="good">live</Badge>}</div>
+            <div className="muted" style={{ fontSize: 12.5, marginTop: 2 }}>{[s.device, s.place, s.source].filter(Boolean).join(' · ')}</div>
+          </div>
+          <button type="button" className="btn small" autoFocus onClick={onClose}>Close</button>
+        </div>
+        <div className="lv-facts">
+          <div><span>Started</span><b>{tod(s.started_at)}</b></div>
+          <div><span>Time on site</span><b>{dur(s.duration_s)}</b></div>
+          <div><span>Events</span><b>{num(s.events)}</b></div>
+          <div><span>Progress</span><Steps n={s.stage} /></div>
+        </div>
+        <div className="timeline lv-tl">
+          {err ? <div className="muted">{err}</div> : !rows ? <div className="muted">Loading events…</div> : rows.length === 0 ? <div className="muted">No events.</div> : rows.map((e) => (
+            <div key={e.id} className={`tl-item${e.key ? ' key' : ''}`}>
+              <span className="muted nw" style={{ display: 'inline-block', minWidth: 82 }}>{tod(e.ts)}</span>
+              {e.key ? <b>{e.key}</b> : <span className="mono" style={{ fontSize: 12 }}>{e.event_name}</span>}
+              {e.key && <span className="muted mono" style={{ fontSize: 11.5 }}> {e.event_name}</span>}
+              <span className="muted"> · {pageName(e.path)}</span>
+              {e.detail && <span> · <b style={{ fontWeight: 500 }}>{e.detail}</b></span>}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>, document.body)
+}
+
+/** Real Time: today's sessions, built live from the event log. Refreshes by itself (every 10 seconds unless changed). */
+export default function RealTime() {
+  const [live, setLive] = usePersisted('realtime.live', true)
+  const [secs, setSecs] = usePersisted('realtime.secs', 10)
+  const [showInternal, setShowInternal] = usePersisted('realtime.internal', false)
+  const [only, setOnly] = usePersisted('realtime.only', 'all')
+  const [search, setSearch] = useState('')
+  const [open, setOpen] = useState(null)
+  const [data, setData] = useState(null)
+  const [err, setErr] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [now, setNow] = useState(Date.now())
+  const busy = useRef(false)
+  const gotAt = useRef(Date.now())
+
+  const load = useCallback(async (force = false) => {
+    if (busy.current) return
+    busy.current = true
+    setLoading(true)
+    try {
+      const d = await api('/realtime', { params: { include_excluded: showInternal || undefined, refresh_now: force || undefined } })
+      gotAt.current = Date.now()
+      setData(d)
+      setErr('')
+    } catch (e) { setErr(e.message) } finally { busy.current = false; setLoading(false) }
+  }, [showInternal])
+
+  useEffect(() => { load() }, [load])
+  useEffect(() => {  // poll while live and the browser tab is visible
+    if (!live) return undefined
+    const t = setInterval(() => { if (!document.hidden) load() }, secs * 1000)
+    const vis = () => { if (!document.hidden) load() }
+    document.addEventListener('visibilitychange', vis)
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', vis) }
+  }, [live, load, secs])
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t) }, [])
+
+  if (!data) return err ? <div className="banner err" role="alert">Could not load live events. {err} <button type="button" className="btn small" onClick={() => load(true)}>Try again</button></div> : <Skeleton />
+  const k = data.kpis
+  const q = search.trim().toLowerCase()
+  const age = (r) => r.age_s + Math.max(0, (now - gotAt.current) / 1000)  // seconds since the last event, kept ticking between polls
+  const rows = data.sessions.filter((r) => (only === 'all' || (only === 'live' && r.live) || (only === 'cart' && r.cart && !r.ordered) || (only === 'ordered' && r.ordered))
+    && (!q || [r.who, r.entry, r.current, r.place, r.source, r.device, r.session_id, r.last_event].some((v) => String(v || '').toLowerCase().includes(q))))
+  const stale = data.as_of ? (now - new Date(data.as_of).getTime()) / 1000 : null
+
+  return (
+    <>
+      <div className="lv-top">
+        <button type="button" className={`lv-pill${live ? ' on' : ''}`} aria-pressed={live} onClick={() => setLive(!live)} title={live ? 'Pause automatic updates' : 'Resume automatic updates'}>
+          <span className={`lv-dot${live ? ' pulse' : ' off'}`} />{live ? 'Live' : 'Paused'}
+        </button>
+        <span className="muted" style={{ fontSize: 13 }} role="status">{loading ? 'Updating…' : `Updated ${ago(Math.max(0, (now - gotAt.current) / 1000))}`} · Today, India time</span>
+        <span className="lv-spacer" />
+        <label className="muted lv-ctl">Refresh every
+          <select value={secs} onChange={(e) => setSecs(Number(e.target.value))} aria-label="Refresh interval">
+            {INTERVALS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </select>
+        </label>
+        <button type="button" className="btn small" onClick={() => load(true)} disabled={loading}>Update now</button>
+      </div>
+      {(data.feed_error || err || (stale != null && stale > Math.max(60, secs * 3) && live)) && (
+        <div className="banner err" role="alert">The live feed is behind{data.feed_error ? `: ${data.feed_error}` : err ? `: ${err}` : ''}. Showing what was last received{stale != null ? ` (${ago(stale)})` : ''}.</div>
+      )}
+
+      <div className="kpis">
+        <Kpi label="Live now" value={num(k.live)} note={`active in the last ${Math.round(data.live_window_s / 60)} min`} onClick={() => setOnly('live')} hint="Show live sessions" />
+        <Kpi label="Sessions today" value={num(k.sessions)} note={`${num(k.people)} people`} onClick={() => setOnly('all')} hint="Show all sessions" />
+        <Kpi label="Added to cart" value={num(k.carts)} note={`${pct(k.sessions ? k.carts / k.sessions : 0, 1)} of sessions`} onClick={() => setOnly('cart')} hint="Sessions with a cart that did not order" />
+        <Kpi label="Reached checkout" value={num(k.checkouts)} note={`${pct(k.sessions ? k.checkouts / k.sessions : 0, 1)} of sessions`} />
+        <Kpi label="Orders placed" value={num(k.orders)} note={`${pct(k.sessions ? k.orders / k.sessions : 0, 2)} of sessions`} onClick={() => setOnly('ordered')} hint="Show sessions that ordered" />
+      </div>
+
+      <Card title="Today's sessions" sub={`Click a row to see its events.${data.total > data.sessions.length ? ` Showing the latest ${data.sessions.length} of ${num(data.total)}.` : ''}`}
+        right={<ExportBtn rows={rows} name="realtime-sessions" />}>
+        <div className="chip-row">
+          <Search value={search} onChange={setSearch} placeholder="Search name, page, place, source, device or session id…" />
+          <label className="muted lv-ctl" title="Staff, test, developer and bot traffic is hidden by default, like on the other pages">
+            <input type="checkbox" checked={showInternal} onChange={(e) => setShowInternal(e.target.checked)} /> Include internal / test
+          </label>
+          <Chips value={only} onChange={setOnly} options={[{ value: 'all', label: 'All' }, { value: 'live', label: 'Live' }, { value: 'cart', label: 'Cart, no order' }, { value: 'ordered', label: 'Ordered' }]} />
+        </div>
+        <Table id="realtime.sessions.v2" rows={rows} rowId={(r) => r.session_id} onRow={(r) => setOpen(r.session_id)}
+          rowClass={(r) => `${r.is_excluded ? 'excluded' : ''} ${r.live ? 'lv-live' : ''}`} empty={only === 'all' && !q ? 'No sessions yet today.' : 'No sessions match. Try another filter or clear the search.'}
+          cols={[
+            { label: 'Last activity', cls: 'nw', sortBy: 'last_at', render: (r) => <><span className={`lv-dot${r.live ? ' pulse' : ' off'}`} title={r.live ? 'Live' : 'Not active right now'} /> <span title={tod(r.last_at)}>{ago(age(r))}</span>{r.is_excluded && <> <Badge tone="bad">internal</Badge></>}</> },
+            { label: 'Who', cls: 'nw', sortBy: 'who', render: (r) => (r.known ? <b>{r.who}</b> : <span className="muted">{r.who}</span>) },
+            { label: 'On page', render: (r) => <span className="trunc" style={{ display: 'inline-block', maxWidth: 220 }} title={pretty(r.current)}>{pageName(r.current)}</span> },
+            { label: 'Progress', cls: 'nw', sortBy: 'stage', render: (r) => <Steps n={r.stage} /> },
+            { label: 'Place', render: (r) => (r.place ? <span className="trunc" style={{ display: 'inline-block', maxWidth: 160 }} title={r.place}>{r.place}</span> : <span className="muted">–</span>) },
+            { label: 'Device', cls: 'nw', sortBy: 'device', render: (r) => r.device },
+            { label: 'Source', cls: 'nw', sortBy: 'source', render: (r) => r.source },
+            { label: 'Events', num: true, sortBy: 'events', render: (r) => r.events },
+            { label: 'Time on site', hidden: true, num: true, sortBy: 'duration_s', render: (r) => dur(r.duration_s) },
+            { label: 'Started', hidden: true, cls: 'nw', sortBy: 'started_at', render: (r) => tod(r.started_at) },
+            { label: 'Last event', hidden: true, cls: 'mono', render: (r) => <span className="muted">{r.last_event}</span> },
+            { label: 'Entry page', hidden: true, render: (r) => pageName(r.entry) },
+            { label: 'Session id', hidden: true, cls: 'mono nw', render: (r) => r.session_id },
+          ]} />
+      </Card>
+      {open && data.sessions.find((r) => r.session_id === open) && <SessionPopup s={data.sessions.find((r) => r.session_id === open)} onClose={() => setOpen(null)} />}
+    </>
+  )
+}
