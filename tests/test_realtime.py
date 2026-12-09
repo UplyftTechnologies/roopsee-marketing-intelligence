@@ -70,6 +70,26 @@ class Sessions(unittest.TestCase):
         for field in ("details", "params", "score", "path", "amount", "search_term"):
             self.assertIn(field, got[0])
 
+    def test_campaign_adset_and_ad_names_from_the_link(self):
+        dims = {"ads": {"111": {"ad_id": "111", "name": "Serum Reel", "adset_id": "22", "campaign_id": "9", "spend": 5},
+                        "112": {"ad_id": "112", "name": "New Sales Ad", "adset_id": "22", "campaign_id": "9", "spend": 1},
+                        "113": {"ad_id": "113", "name": "New Sales Ad", "adset_id": "23", "campaign_id": "9", "spend": 50}},
+                "adsets": {"22": {"adset_id": "22", "name": "Women 25-34", "campaign_id": "9"}, "23": {"adset_id": "23", "name": "Broad", "campaign_id": "9"}},
+                "camps": {"9": "Winter Sale"}}
+        dims["ads_by_name"] = {"serum reel": [dims["ads"]["111"]], "new sales ad": [dims["ads"]["112"], dims["ads"]["113"]]}
+        dims["adsets_by_name"] = {"women 25-34": [dims["adsets"]["22"]], "broad": [dims["adsets"]["23"]]}
+        self.assertEqual(realtime.attribution("111", "22", "9", dims), {"campaign": "Winter Sale", "adset": "Women 25-34", "ad": "Serum Reel"})  # Meta ids
+        self.assertEqual(realtime.attribution("New Sales Ad", "women 25-34", None, dims)["ad"], "New Sales Ad")  # name shared by two ads: the one in that ad set
+        self.assertEqual(realtime.attribution("New Sales Ad", "women 25-34", None, dims)["campaign"], "Winter Sale")
+        self.assertEqual(realtime.attribution("999", "x", "Hand typed", dims), {"campaign": "Hand typed", "adset": "x", "ad": "999"})  # unknown: what the link said
+        self.assertEqual(realtime.attribution(None, None, None, dims), {"campaign": None, "adset": None, "ad": None})
+
+    def test_the_visit_uses_the_first_link_that_carries_the_tags(self):
+        link = "https://roopsee.com/products?utm_source=ig&utm_campaign=Winter&utm_content=Reel&utm_term=Broad"
+        out = build([row("a", 0, page="https://roopsee.com/"), row("b", 3, page=link), row("c", 9, page="https://roopsee.com/checkout")])
+        s = out["sessions"][0]
+        self.assertEqual((s["campaign"], s["adset"], s["ad"]), ("Winter", "Broad", "Reel"))
+
     def test_refresh_reads_only_new_events_with_a_small_overlap(self):
         calls = []
 

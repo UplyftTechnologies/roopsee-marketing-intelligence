@@ -251,12 +251,83 @@ def _device(first: dict) -> str:
     return {"mobile": "Mobile web", "desktop": "Desktop web", "tablet": "Tablet web"}.get(str(first["device"] or "").lower(), "Unknown")
 
 
+# ---------------------------------------------------------------- which campaign / ad set / ad a visit came from
+_dims_cache = {"at": 0.0, "d": None}
+DIMS_TTL = 300  # the Meta lists only change when the dashboard is refreshed
+
+
+def _norm(x) -> str:
+    """A name made comparable, like the Sessions page does: '|' typed as the letter I, spaces collapsed, lower case."""
+    return re.sub(r" {2,}", " ", str(x or "").replace("|", "I")).strip().lower()
+
+
+def _dims() -> dict:
+    """The Meta ads / ad sets / campaigns from the local copy (the same lists the Sessions page names ads with). Empty when there is none yet."""
+    if _dims_cache["d"] is not None and time.monotonic() - _dims_cache["at"] < DIMS_TTL:
+        return _dims_cache["d"]
+    d = {"ads": {}, "adsets": {}, "camps": {}}
+    try:
+        d["ads"] = {r["ad_id"]: r for r in q("SELECT ad_id, name, adset_id, campaign_id, coalesce(spend, 0) AS spend FROM meta_ad_dim")}
+        d["adsets"] = {r["adset_id"]: r for r in q("SELECT adset_id, name, campaign_id FROM meta_adset_dim")}
+        d["camps"] = {r["id"]: r["name"] for r in q(
+            "SELECT id, max(name) AS name FROM (SELECT campaign_id AS id, campaign_name AS name FROM raw_meta_insights WHERE campaign_name IS NOT NULL "
+            "UNION ALL SELECT entity_id, name FROM raw_meta_entities WHERE entity_type = 'campaign' AND name IS NOT NULL) GROUP BY 1")}
+    except Exception:  # no analytics tables yet: the raw values from the link are shown instead
+        pass
+    d["ads_by_name"] = {}
+    for a in d["ads"].values():
+        d["ads_by_name"].setdefault(_norm(a["name"]), []).append(a)
+    d["adsets_by_name"] = {}
+    for a in d["adsets"].values():
+        d["adsets_by_name"].setdefault(_norm(a["name"]), []).append(a)
+    _dims_cache.update(at=time.monotonic(), d=d)
+    return d
+
+
+def attribution(content: str | None, term: str | None, campaign: str | None, dims: dict | None = None) -> dict:
+    """Campaign, ad set and ad names for a visit. The link carries the ad in utm_content and the ad set in utm_term, each as a Meta id or a typed name,
+    and the campaign in utm_campaign (an id or a name). Same idea as the Sessions page: an exact id wins, then a name that only one ad has, then the ad
+    that fits the ad set and has spent the most. What the link said is kept when Meta has no match."""
+    d = dims or _dims()
+    ad = None
+    if content:
+        ad = d["ads"].get(content)
+        if ad is None:
+            cands = d["ads_by_name"].get(_norm(content), [])
+            if len(cands) > 1 and term:
+                ts = d["adsets"].get(term) or next(iter(d["adsets_by_name"].get(_norm(term), [])), None)
+                fit = [a for a in cands if ts and a["adset_id"] == ts["adset_id"]] or cands
+                cands = fit
+            ad = max(cands, key=lambda a: a["spend"]) if cands else None
+    adset = d["adsets"].get(ad["adset_id"]) if ad else None
+    if adset is None and term:
+        adset = d["adsets"].get(term) or next(iter(d["adsets_by_name"].get(_norm(term), [])), None)
+    camp_id = (ad or {}).get("campaign_id") or (adset or {}).get("campaign_id")
+    camp = d["camps"].get(camp_id) if camp_id else None
+    if camp is None and campaign:
+        camp = d["camps"].get(campaign) or campaign
+    return {"campaign": camp, "adset": (adset or {}).get("name") or term, "ad": (ad or {}).get("name") or content}
+
+
+def _utm(evs: list[dict]) -> tuple:
+    """utm_content, utm_term, utm_campaign from the first link in the visit that has them."""
+    out = {}
+    for e in evs:
+        if e["page"].startswith("http"):
+            qs = parse_qs(urlparse(e["page"]).query)
+            for k in ("utm_content", "utm_term", "utm_campaign"):
+                if k not in out and qs.get(k):
+                    out[k] = qs[k][0]
+    return out.get("utm_content"), out.get("utm_term"), out.get("utm_campaign")
+
+
 def build_sessions(events: list[dict], now: datetime, include_excluded: bool = False) -> dict:
     by: dict[str, list[dict]] = {}
     for e in sorted(events, key=lambda x: (x["ts"], x["id"])):
         by.setdefault(e["session"], []).append(e)
     bad, why = _excluded(events)
     rows, hidden = [], 0
+    dims = _dims()
     k = {"sessions": 0, "live": 0, "events": 0, "carts": 0, "checkouts": 0, "orders": 0, "people": 0}
     people = set()
     for sid, raw in by.items():
@@ -280,7 +351,7 @@ def build_sessions(events: list[dict], now: datetime, include_excluded: bool = F
             "known": bool(ident), "entry": _path(first["page"]), "current": _path(cur), "last_event": last["name"], "device": _device(first),
             "place": loc or first["country"] or "", "source": _source(first), "stage": stage, "stage_name": STAGES[stage],
             "cart": "add_to_cart" in keys, "checkout": "checkout_view" in keys, "ordered": "order_placed" in keys,
-            "is_excluded": is_bad, "excluded_why": why.get(sid),
+            "is_excluded": is_bad, "excluded_why": why.get(sid), **attribution(*_utm(evs), dims=dims),
         })
         if not is_bad:
             k["sessions"] += 1

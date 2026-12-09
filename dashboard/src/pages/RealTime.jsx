@@ -26,6 +26,9 @@ const Steps = ({ n }) => (
   </span>
 )
 
+/** A campaign / ad set / ad name, shortened with the full text on hover; a dash when the visit had none. */
+const Name = ({ v }) => (v ? <span className="trunc" style={{ display: 'inline-block', maxWidth: 190 }} title={v}>{v}</span> : <span className="muted">–</span>)
+
 /** Pop-up with the session's events, the same table as the Sessions page (generic name, technical name, Details, Raw data, groups and search). */
 function SessionPopup({ s, onClose }) {
   const [events, setEvents] = useState(null)
@@ -105,7 +108,7 @@ export default function RealTime() {
   const q = search.trim().toLowerCase()
   const age = (r) => r.age_s + Math.max(0, (now - gotAt.current) / 1000)  // seconds since the last event, kept ticking between polls
   const rows = data.sessions.filter((r) => (only === 'all' || (only === 'live' && r.live) || (only === 'cart' && r.cart && !r.ordered) || (only === 'ordered' && r.ordered))
-    && (!q || [r.who, r.entry, r.current, r.place, r.source, r.device, r.session_id, r.last_event].some((v) => String(v || '').toLowerCase().includes(q))))
+    && (!q || [r.who, r.entry, r.current, r.place, r.source, r.campaign, r.adset, r.ad, r.device, r.session_id, r.last_event].some((v) => String(v || '').toLowerCase().includes(q))))
   const stale = data.as_of ? (now - new Date(data.as_of).getTime()) / 1000 : null
 
   return (
@@ -138,13 +141,13 @@ export default function RealTime() {
       <Card title="Today's sessions" sub={`Click a row to see its events.${data.total > data.sessions.length ? ` Showing the latest ${data.sessions.length} of ${num(data.total)}.` : ''}`}
         right={<ExportBtn rows={rows} name="realtime-sessions" />}>
         <div className="chip-row">
-          <Search value={search} onChange={setSearch} placeholder="Search name, page, place, source, device or session id…" />
+          <Search value={search} onChange={setSearch} placeholder="Search name, page, place, source, campaign, ad set, ad or session id…" />
           <label className="muted lv-ctl" title="Staff, test, developer and bot traffic is hidden by default, like on the other pages">
             <input type="checkbox" checked={showInternal} onChange={(e) => setShowInternal(e.target.checked)} /> Include internal / test
           </label>
           <Chips value={only} onChange={setOnly} options={[{ value: 'all', label: 'All' }, { value: 'live', label: 'Live' }, { value: 'cart', label: 'Cart, no order' }, { value: 'ordered', label: 'Ordered' }]} />
         </div>
-        <Table id="realtime.sessions.v2" rows={rows} rowId={(r) => r.session_id} onRow={(r) => setOpen(r.session_id)}
+        <Table id="realtime.sessions.v3" rows={rows} rowId={(r) => r.session_id} onRow={(r) => setOpen(r.session_id)}
           rowClass={(r) => `${r.is_excluded ? 'excluded' : ''} ${r.live ? 'lv-live' : ''}`} empty={only === 'all' && !q ? 'No sessions yet today.' : 'No sessions match. Try another filter or clear the search.'}
           cols={[
             { label: 'Last activity', cls: 'nw', sortBy: 'last_at', render: (r) => <><span className={`lv-dot${r.live ? ' pulse' : ' off'}`} title={r.live ? 'Live' : 'Not active right now'} /> <span title={tod(r.last_at)}>{ago(age(r))}</span>{r.is_excluded && <> <Badge tone="bad">internal</Badge></>}</> },
@@ -154,6 +157,9 @@ export default function RealTime() {
             { label: 'Place', render: (r) => (r.place ? <span className="trunc" style={{ display: 'inline-block', maxWidth: 160 }} title={r.place}>{r.place}</span> : <span className="muted">–</span>) },
             { label: 'Device', cls: 'nw', sortBy: 'device', render: (r) => r.device },
             { label: 'Source', cls: 'nw', sortBy: 'source', render: (r) => r.source },
+            { label: 'Campaign', cls: 'nw', sortBy: 'campaign', render: (r) => <Name v={r.campaign} /> },
+            { label: 'Ad set', cls: 'nw', sortBy: 'adset', render: (r) => <Name v={r.adset} /> },
+            { label: 'Ad', cls: 'nw', sortBy: 'ad', render: (r) => <Name v={r.ad} /> },
             { label: 'Events', num: true, sortBy: 'events', render: (r) => r.events },
             { label: 'Time on site', hidden: true, num: true, sortBy: 'duration_s', render: (r) => dur(r.duration_s) },
             { label: 'Started', hidden: true, cls: 'nw', sortBy: 'started_at', render: (r) => tod(r.started_at) },
