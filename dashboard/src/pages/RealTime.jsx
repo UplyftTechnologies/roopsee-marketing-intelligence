@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { api, dur, num, pct, tod, usePersisted } from '../api'
 import { Badge, Card, Chips, ExportBtn, Kpi, Search, Skeleton, Table } from '../ui'
+import { SessionEventsTable } from '../components/profile'
 
 const INTERVALS = [[5, '5 seconds'], [10, '10 seconds'], [30, '30 seconds'], [60, '1 minute'], [300, '5 minutes']]  // 10 seconds is the default
 const every = (s) => (s < 60 ? `${s}s` : `${s / 60}m`)
@@ -25,13 +26,13 @@ const Steps = ({ n }) => (
   </span>
 )
 
-/** Pop-up with the events of one session today, newest first. Closes with Esc, the Close button or a click outside. */
+/** Pop-up with the session's events, the same table as the Sessions page (generic name, technical name, Details, Raw data, groups and search). */
 function SessionPopup({ s, onClose }) {
-  const [rows, setRows] = useState(null)
+  const [events, setEvents] = useState(null)
   const [err, setErr] = useState('')
   useEffect(() => {
     let off = false
-    api('/realtime/session', { params: { session_id: s.session_id } }).then((d) => { if (!off) setRows(d.events) }).catch((e) => { if (!off) setErr(e.message) })
+    api('/realtime/session', { params: { session_id: s.session_id } }).then((d) => { if (!off) setEvents(d.events) }).catch((e) => { if (!off) setErr(e.message) })
     return () => { off = true }
   }, [s.session_id])
   useEffect(() => {
@@ -42,9 +43,9 @@ function SessionPopup({ s, onClose }) {
   return createPortal(
     <div className="lv-back" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <div className="card lv-modal" role="dialog" aria-modal="true" aria-label="Session events">
-        <div className="row-between" style={{ gap: 12, marginBottom: 10 }}>
+        <div className="row-between" style={{ gap: 12, alignItems: 'flex-start' }}>
           <div>
-            <div style={{ fontSize: 16 }}><b>{s.who}</b> {s.live && <Badge tone="good">live</Badge>}</div>
+            <div style={{ fontSize: 17 }}><b>{s.who}</b> {s.live && <Badge tone="good">live</Badge>}</div>
             <div className="muted" style={{ fontSize: 12.5, marginTop: 2 }}>{[s.device, s.place, s.source].filter(Boolean).join(' · ')}</div>
           </div>
           <button type="button" className="btn small" autoFocus onClick={onClose}>Close</button>
@@ -53,18 +54,10 @@ function SessionPopup({ s, onClose }) {
           <div><span>Started</span><b>{tod(s.started_at)}</b></div>
           <div><span>Time on site</span><b>{dur(s.duration_s)}</b></div>
           <div><span>Events</span><b>{num(s.events)}</b></div>
-          <div><span>Progress</span><Steps n={s.stage} /></div>
+          <div className="lv-fact-wide"><span>Progress</span><Steps n={s.stage} /></div>
         </div>
-        <div className="timeline lv-tl">
-          {err ? <div className="muted">{err}</div> : !rows ? <div className="muted">Loading events…</div> : rows.length === 0 ? <div className="muted">No events.</div> : rows.map((e) => (
-            <div key={e.id} className={`tl-item${e.key ? ' key' : ''}`}>
-              <span className="muted nw" style={{ display: 'inline-block', minWidth: 82 }}>{tod(e.ts)}</span>
-              {e.key ? <b>{e.key}</b> : <span className="mono" style={{ fontSize: 12 }}>{e.event_name}</span>}
-              {e.key && <span className="muted mono" style={{ fontSize: 11.5 }}> {e.event_name}</span>}
-              <span className="muted"> · {pageName(e.path)}</span>
-              {e.detail && <span> · <b style={{ fontWeight: 500 }}>{e.detail}</b></span>}
-            </div>
-          ))}
+        <div className="lv-tl">
+          {err ? <div className="muted">{err}</div> : !events ? <div className="muted">Loading events…</div> : <SessionEventsTable events={events} />}
         </div>
       </div>
     </div>, document.body)

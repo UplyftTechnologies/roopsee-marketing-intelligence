@@ -1,6 +1,6 @@
 """Real Time: sessions built from made-up event rows. Nothing here reaches Supabase.
 
-Run:  .venv/Scripts\python -m unittest tests.test_realtime -v
+Run:  .venv/Scripts/python -m unittest tests.test_realtime -v
 """
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -57,6 +57,18 @@ class Sessions(unittest.TestCase):
         b["visitor_id"] = a["visitor_id"]
         out = build([a, b], rules=[("name", "test tester")])
         self.assertEqual(out["total"], 0)
+
+    def test_a_session_comes_back_in_the_sessions_page_shape(self):
+        rows = [row("a", 0, "page_viewed_product_detail", page="https://roopsee.com/products/serum", extra={"productName": "Serum", "price": 5}, value="9"),
+                row("b", 1, "page_viewed_product_detail", page="https://roopsee.com/products/serum", extra={"productName": "Serum"}),  # a repeat within 2 seconds
+                row("c", 30, "add_to_cart", page="https://roopsee.com/products/serum", extra={"productName": "Serum"})]
+        got = realtime.session_events(rows)
+        self.assertEqual([e["event_name"] for e in got], ["page_viewed_product_detail", "add_to_cart"])
+        self.assertEqual((got[0]["event_key"], got[0]["page_type"], got[0]["product_name"], got[1]["event_key"]), ("product_view", "product", "Serum", "add_to_cart"))
+        self.assertEqual(got[0]["raw"]["event_name"], "page_viewed_product_detail")
+        self.assertIn("at", got[0])
+        for field in ("details", "params", "score", "path", "amount", "search_term"):
+            self.assertIn(field, got[0])
 
     def test_refresh_reads_only_new_events_with_a_small_overlap(self):
         calls = []

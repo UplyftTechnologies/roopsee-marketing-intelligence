@@ -4,6 +4,7 @@ Read-only: it uses the same GET-only client as the extract. The API keeps today'
 new (a small overlap is re-read and removed by event id). The day is the IST calendar day; at midnight the memory starts again.
 The exclusion rules (internal / test / bot traffic) are applied to the raw rows here, so the page matches the other pages' "hide internal" default.
 """
+import json
 import re
 import threading
 import time
@@ -13,7 +14,8 @@ from urllib.parse import parse_qs, urlparse
 from fastapi import HTTPException
 
 from .core import app, q
-from .payload import flat_payload
+from .payload import event_params, flat_payload, match_score
+from .sessions import _event_details, _raw_record
 from .supa import ReadOnlySupabase
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -306,13 +308,61 @@ def realtime(include_excluded: bool = False, refresh_now: bool = False):
             "stages": STAGES, "server_now": now.isoformat(), **out}
 
 
+def _page_type(path: str) -> str:
+    """The page groups used on the Sessions page (a port of page_type in transform.py)."""
+    if path.startswith("/admin"):
+        return "admin"
+    if path == "/":
+        return "home"
+    for prefix, kind in (("/products/", "product"), ("/products", "shop"), ("/shop-products", "shop"), ("/skin-quiz", "quiz"), ("/checkout", "checkout"),
+                         ("/order-confirm", "order_confirm"), ("/login", "login"), ("/quickfix", "quickfix"), ("/festive", "festive"), ("/makeup", "makeup"),
+                         ("/tracking", "tracking"), ("/my-looks", "my_looks")):
+        if path.startswith(prefix):
+            return kind
+    return "other"
+
+
+_CART_STEPS = ("add_to_cart", "view_cart", "checkout_view", "pay_started", "order_placed")
+
+
+def session_events(rows: list[dict]) -> list[dict]:
+    """One session's raw event_log rows as the event list the Sessions page shows (same fields, oldest first), repeats within 2 seconds removed."""
+    pairs = sorted(((_slim_event(r), r) for r in rows), key=lambda p: (p[0]["ts"], p[0]["id"]))
+    keep = {e["id"] for e in _dedupe([e for e, _ in pairs])}
+    out = []
+    for e, r in pairs:
+        if e["id"] not in keep:
+            continue
+        x = r.get("extra_data")
+        x = x if isinstance(x, str) else (json.dumps(x, ensure_ascii=False) if x is not None else None)
+        flat = flat_payload(x, r.get("value"))
+        key = event_key(e["name"])
+        path = _path(e["page"])
+        score, note = match_score(flat)
+        amount = flat.get("cartTotal") or flat.get("grand_total")
+        out.append({"at": e["ts"].astimezone(IST).isoformat(), "event_name": e["name"], "event_key": key, "page_type": _page_type(path), "path": path,
+                    "product_name": flat.get("productName") or flat.get("item_name"), "brand": flat.get("brand") or flat.get("item_brand"),
+                    "amount": amount, "search_term": flat.get("search_term"), "city_n": e["city"], "ip": e["ip"], "order_id": flat.get("order_id"),
+                    "details": _event_details(r.get("value"), x, key in _CART_STEPS), "raw": _raw_record({**{k: v for k, v in r.items() if k != "extra_data"}, "x": x}),
+                    "score": score, "score_note": note, "params": event_params(flat)})
+    return out
+
+
 @app.get("/api/realtime/session")
 def realtime_session(session_id: str):
+    """One live session's events, in the same shape as the Sessions page. Read straight from Supabase for this one session, so the page keeps no payloads in memory."""
     st = refresh()
     with _lock:
-        evs = [e for e in st["events"].values() if e["session"] == session_id]
-    if not evs:
+        known = any(e["session"] == session_id for e in st["events"].values())
+    if not known:
         raise HTTPException(404, "No events for this session today")
-    evs = _dedupe(sorted(evs, key=lambda x: (x["ts"], x["id"])))
-    return {"session_id": session_id, "events": [{"id": e["id"], "ts": e["ts"].isoformat(), "event_name": e["name"], "key": KEY_LABEL.get(event_key(e["name"]) or ""),
-                                                  "path": _path(e["page"]), "detail": e["detail"]} for e in reversed(evs)]}
+    sb = ReadOnlySupabase()
+    rows = sb.select("event_log", {"select": "*", "session_id": f"eq.{session_id}", "order": "created_at.asc,id.asc", "limit": 3000})
+    if not rows:  # the session id lives only in the payload for these events
+        try:
+            rows = sb.select("event_log", {"select": "*", "extra_data->>sessionId": f"eq.{session_id}", "order": "created_at.asc,id.asc", "limit": 3000})
+        except Exception:
+            rows = []
+    if not rows:
+        raise HTTPException(404, "No events for this session today")
+    return {"session_id": session_id, "events": session_events(rows)}
