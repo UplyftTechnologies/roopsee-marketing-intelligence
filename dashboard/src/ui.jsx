@@ -134,17 +134,23 @@ async function writeClipboard(text) {
   }
 }
 
-/** Copies a table to the clipboard. `getTable()` returns the <table> element; `prepare()` (optional) runs first, e.g. to draw rows that are not on screen yet. */
-export function CopyBtn({ getTable, prepare }) {
+/** Rows as tab-separated lines with a heading line, for data that is not drawn as a table. fields = [[header, key | fn(row)], ...] */
+export const rowsToTsv = (rows, fields) => [fields.map(([h]) => h), ...rows.map((r) => fields.map(([, k]) => (typeof k === 'function' ? k(r) : r[k])))]
+  .map((line) => line.map((v) => String(v ?? '').replace(/\s+/g, ' ').trim()).join('\t')).join('\n')
+
+/** Copies a table to the clipboard. `getTable()` returns the <table> element; `prepare()` (optional) runs first, e.g. to draw rows that are not on screen yet.
+ *  For a chart or a word cloud pass `getText()` instead (see rowsToTsv). */
+export function CopyBtn({ getTable, getText, prepare }) {
   const [state, setState] = useState('')
   const go = async () => {
     if (prepare) await prepare()
-    const t = getTable()
-    const ok = t ? await writeClipboard(tableToTsv(t)) : false
+    const t = getTable?.()
+    const text = getText ? getText() : t ? tableToTsv(t) : ''
+    const ok = text ? await writeClipboard(text) : false
     setState(ok ? 'ok' : 'fail')
     setTimeout(() => setState(''), 2000)
   }
-  return <button type="button" className="btn small copy-btn" onClick={go} title="Copy this table to the clipboard (paste into Excel or Google Sheets)">{state === 'ok' ? 'Copied ✓' : state === 'fail' ? 'Copy failed' : '⧉ Copy'}</button>
+  return <button type="button" className="btn small copy-btn" onClick={go} title={`Copy ${getText ? 'these numbers' : 'this table'} to the clipboard (paste into Excel or Google Sheets)`}>{state === 'ok' ? 'Copied ✓' : state === 'fail' ? 'Copy failed' : '⧉ Copy'}</button>
 }
 
 /** Wraps any hand-written <table> so it gets a Copy button too. */

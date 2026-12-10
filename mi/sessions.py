@@ -5,6 +5,7 @@ from fastapi import HTTPException
 
 from . import pain_filter
 from .core import _csv, app, one, q, sess_where
+from .meta import CAMPAIGN_NAMES_SQL
 
 
 # what a session "did" (used by the multi-select filters and the abandoner presets)
@@ -166,8 +167,7 @@ def session_ad_groups(date_from: str | None = None, date_to: str | None = None, 
     """The campaigns and ad sets that brought visits in these dates; the ad sets are those of `campaign_id` when one is chosen."""
     w, a = _paid_meta(date_from, date_to, include_excluded)
     campaigns = q(f"""WITH v AS (SELECT {_CAMPAIGN_OF} AS id, count(*) AS sessions FROM sessions s LEFT JOIN session_meta sm ON sm.session_id = s.session_id WHERE {w} GROUP BY 1),
-        names AS (SELECT id, max(name) AS name FROM (SELECT campaign_id AS id, campaign_name AS name FROM raw_meta_insights
-                  UNION ALL SELECT entity_id, name FROM raw_meta_entities WHERE entity_type = 'campaign') GROUP BY 1)
+        names AS ({CAMPAIGN_NAMES_SQL})
         SELECT v.id, names.name, v.sessions FROM v LEFT JOIN names ON names.id = v.id WHERE v.id IS NOT NULL ORDER BY v.sessions DESC, v.id LIMIT 300""", a)
     w, a = _paid_meta(date_from, date_to, include_excluded, campaign_id)
     adsets = q(f"""SELECT sa.adset_id AS id, d.name, count(*) AS sessions, any_value({_CAMPAIGN_OF}) AS campaign_id

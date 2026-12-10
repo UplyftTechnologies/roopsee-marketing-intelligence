@@ -45,6 +45,11 @@ class Sessions(unittest.TestCase):
         out = build([row("a", 0), row("b", 30, session="", extra={"sessionId": "from-payload"})])
         self.assertEqual([s["session_id"] for s in out["sessions"]], ["from-payload", "s1"])
 
+    def test_counts_session_starts_per_minute_in_india_time(self):
+        out = build([row("a", 0), row("b", 20, session="s2"), row("c", 70, session="s3"), row("d", 130)], now_s=200)
+        start = 15 * 60 + 30  # 10:00 UTC is 15:30 in India
+        self.assertEqual(out["per_minute"], {start: 2, start + 1: 1})  # "d" belongs to s1, which had already started
+
     def test_internal_traffic_is_hidden_unless_asked_for(self):
         rows = [row("a", 0, page="https://roopsee.com/"), row("b", 0, session="dev", page="https://x.vercel.app/")]
         rules = [("rule", "dev_hosts")]

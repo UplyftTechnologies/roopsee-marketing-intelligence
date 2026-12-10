@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { tod, useApi, useFilters, usePersisted } from '../api'
 import History from '../pages/prices/History'
@@ -7,16 +7,26 @@ import '../pages/Prices.css'
 
 const IDLE = { job: null, starting: null, refresh: () => {}, disabled: true }  // nothing can be refreshed from here
 
-/** A visit's products: one opens straight away, several are listed to choose from first. */
+/** A visit's products: one opens straight away, several are listed to choose from first. Closing a product chosen from
+ *  the list goes back to the list; closing the list closes everything. */
 export function VisitPrices({ products, onClose }) {
-  const [chosen, setChosen] = useState(products.length === 1 ? products[0] : null)
-  if (chosen) return <EventPrices target={chosen} onClose={onClose} />
+  const single = products.length === 1
+  const [chosen, setChosen] = useState(single ? products[0] : null)
+  const [seen, setSeen] = useState(null)  // the product just looked at: the list comes back with it focused
+  const back = useCallback(() => setChosen(null), [])
+  useEffect(() => {  // Escape closes the list wherever the focus is (a click outside the product pop-up leaves it on the page)
+    if (chosen) return undefined
+    const key = (e) => { if (e.key === 'Escape') onClose() }
+    document.addEventListener('keydown', key)
+    return () => document.removeEventListener('keydown', key)
+  }, [chosen, onClose])
+  if (chosen) return <EventPrices target={chosen} onClose={single ? onClose : back} />
   return createPortal(
-    <div className="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }} onKeyDown={(e) => { if (e.key === 'Escape') onClose() }}>
+    <div className="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <div className="card modal" role="dialog" aria-modal="true" aria-label="Choose a product to compare">
         <div className="row-between" style={{ gap: 12, marginBottom: 8 }}><b>Compare the price of</b><button type="button" className="btn small" onClick={onClose}>Close</button></div>
         {products.map((p, i) => (
-          <button key={p.product_id} type="button" className="pop-item" autoFocus={i === 0} onClick={() => setChosen(p)}>
+          <button key={p.product_id} type="button" className="pop-item" autoFocus={seen ? p.product_id === seen : i === 0} onClick={() => { setSeen(p.product_id); setChosen(p) }}>
             <span>{p.name}<span className="pi-sub">{p.did} · {tod(p.at)}</span></span>
           </button>
         ))}

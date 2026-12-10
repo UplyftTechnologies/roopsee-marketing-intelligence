@@ -9,6 +9,7 @@ from fastapi import HTTPException
 
 from .core import app, one, q
 from .deeper import ad_image_url
+from .meta import campaign_names
 
 TYPES = {"video": "Video", "image": "Image or carousel", "catalog": "Catalogue", "unknown": "Type not known"}
 TIED = "('id', 'name', 'probable')"  # how session_attrib says a visit belongs to an ad
@@ -104,15 +105,17 @@ def meta_map(date_from: str | None = None, date_to: str | None = None, include_e
     if not _have("raw_meta_insights") or not one("SELECT count(*) AS n FROM raw_meta_insights")["n"]:
         return {"connected": False, "ads": []}
     lo, hi = date_from or "2000-01-01", date_to or "2999-12-31"
-    rows = q(f"""SELECT ad_id, max(ad_name) AS ad_name, max(adset_id) AS adset_id, max(adset_name) AS adset, max(campaign_id) AS campaign_id, max(campaign_name) AS campaign, {NUMBERS}
+    rows = q(f"""SELECT ad_id, arg_max(ad_name, date) AS ad_name, max(adset_id) AS adset_id, arg_max(adset_name, date) AS adset, max(campaign_id) AS campaign_id, arg_max(campaign_name, date) AS campaign, {NUMBERS}
                  FROM {_insights('date BETWEEN ? AND ? AND ad_id IS NOT NULL')} GROUP BY ad_id HAVING sum(spend) > 0 ORDER BY round(sum(spend), 2) DESC, ad_id""", [lo, hi])
     ents = _entities()
     media = {r["ad_id"]: r["m"] for r in q("SELECT ad_id, any_value(media_type) AS m FROM session_ads WHERE ad_id IS NOT NULL AND media_type IS NOT NULL GROUP BY 1")} if _have("session_ads") else {}
     ours = _ours(lo, hi, include_excluded)
+    names = campaign_names(q)
     for r in rows:
         _clean(r)
         e = ents.get(r["ad_id"], {})
-        r["name"] = r.pop("ad_name") or e.get("name") or r["ad_id"]
+        ad_name = r.pop("ad_name")
+        r["name"], r["campaign"] = e.get("name") or ad_name or r["ad_id"], names.get(r["campaign_id"], r["campaign"])  # as they are called now
         r["status"] = e.get("effective_status")
         r["type"] = ad_type(e, r["name"], media.get(r["ad_id"]))
         r["image"] = ad_image_url(r["ad_id"])

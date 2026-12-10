@@ -10,9 +10,12 @@ from .core import JOB, _run_job, app, one, prev_range, q, ratio, sess_where
 
 def _meta_rows(d_from, d_to, include_excluded) -> list[dict]:
     lo, hi = d_from or "2000-01-01", d_to or "2999-12-31"
-    mrows = q("""SELECT campaign_id, max(campaign_name) AS name, sum(spend) AS spend, sum(impressions) AS impressions, sum(clicks) AS clicks, sum(link_clicks) AS link_clicks,
+    mrows = q("""SELECT campaign_id, arg_max(campaign_name, date) AS name, sum(spend) AS spend, sum(impressions) AS impressions, sum(clicks) AS clicks, sum(link_clicks) AS link_clicks,
                  sum(purchases) AS meta_purchases, sum(purchase_value) AS meta_value, sum(add_to_cart) AS meta_atc, sum(initiate_checkout) AS meta_checkout,
                  min(date) AS first_day, max(date) AS last_day FROM raw_meta_insights WHERE date BETWEEN ? AND ? GROUP BY campaign_id""", [lo, hi])
+    names = meta_mod.campaign_names(q)
+    for m in mrows:
+        m["name"] = names.get(m["campaign_id"], m["name"])
     ex = "" if include_excluded else " AND NOT s.is_excluded"
     ours = {r["cid"]: r for r in q(f"""SELECT sm.meta_campaign_id AS cid, count(*) AS sessions, count(DISTINCT s.visitor_key) AS visitors, count(*) FILTER (WHERE s.f_cart) AS carts,
         count(*) FILTER (WHERE s.f_checkout) AS checkouts, count(*) FILTER (WHERE s.f_quiz_done) AS quiz FROM sessions s JOIN session_meta sm USING (session_id)
@@ -206,13 +209,15 @@ def meta_breakdown(level: str = "adset", campaign_id: str | None = None, date_fr
     if campaign_id:
         w += " AND campaign_id = ?"
         a.append(campaign_id)
-    rows = q(f"""SELECT {idc} AS id, max({namec}) AS name, max(campaign_name) AS campaign, max(campaign_id) AS campaign_id, max(adset_id) AS adset_id, max(adset_name) AS adset,
+    rows = q(f"""SELECT {idc} AS id, arg_max({namec}, date) AS name, arg_max(campaign_name, date) AS campaign, max(campaign_id) AS campaign_id, max(adset_id) AS adset_id, arg_max(adset_name, date) AS adset,
                  sum(spend) AS spend, sum(impressions) AS impressions, sum(clicks) AS clicks,
                  sum(link_clicks) AS link_clicks, sum(purchases) AS meta_purchases, sum(purchase_value) AS meta_value, sum(add_to_cart) AS meta_atc, sum(initiate_checkout) AS meta_checkout
                  FROM raw_meta_insights WHERE {w} GROUP BY 1 ORDER BY round(sum(spend), 2) DESC, 1 LIMIT 200""", a)
-    thumbs = {r["entity_id"]: r for r in q("SELECT entity_id, thumbnail_url, effective_status FROM raw_meta_entities WHERE entity_type = ?", [level])}
+    thumbs = {r["entity_id"]: r for r in q("SELECT entity_id, name, thumbnail_url, effective_status FROM raw_meta_entities WHERE entity_type = ?", [level])}
+    names = meta_mod.campaign_names(q)
     for r in rows:
         t = thumbs.get(r["id"], {})
+        r["name"], r["campaign"] = t.get("name") or r["name"], names.get(r["campaign_id"], r["campaign"])  # as they are called now
         r["thumbnail_url"], r["status"] = t.get("thumbnail_url"), t.get("effective_status")
         r["ctr"] = ratio(r["clicks"], r["impressions"])
         r["cpc"] = round(r["spend"] / r["clicks"], 2) if r["clicks"] else None
@@ -231,7 +236,7 @@ def meta_attribution(date_from: str | None = None, date_to: str | None = None, i
     visits = sum(by.values())
     camp = one(f"SELECT count(sm.session_id) AS matched FROM sessions s LEFT JOIN session_meta sm ON sm.session_id = s.session_id WHERE {w} AND s.channel = 'Paid Meta'", a)["matched"]
     lo, hi = date_from or "2000-01-01", date_to or "2999-12-31"
-    ads = q(f"""WITH sp AS (SELECT ad_id, max(ad_name) AS name, sum(spend) AS spend, sum(link_clicks) AS clicks FROM raw_meta_insights WHERE date BETWEEN ? AND ? AND ad_id IS NOT NULL GROUP BY 1 HAVING sum(spend) > 0),
+    ads = q(f"""WITH sp AS (SELECT ad_id, arg_max(ad_name, date) AS name, sum(spend) AS spend, sum(link_clicks) AS clicks FROM raw_meta_insights WHERE date BETWEEN ? AND ? AND ad_id IS NOT NULL GROUP BY 1 HAVING sum(spend) > 0),
                 vs AS (SELECT sa.ad_id, count(*) AS n FROM sessions s JOIN session_attrib sa ON sa.session_id = s.session_id
                        WHERE {w} AND s.channel = 'Paid Meta' AND sa.ad_match IN ('id', 'name', 'probable') GROUP BY 1)
                 SELECT sp.ad_id, coalesce(d.name, sp.name) AS name, d.status, sp.spend, sp.clicks, coalesce(vs.n, 0) AS visits
@@ -270,7 +275,7 @@ def meta_hierarchy(date_from: str | None = None, date_to: str | None = None, inc
     if not one("SELECT count(*) AS n FROM raw_meta_insights")["n"]:
         return {"connected": False, "campaigns": []}
     lo, hi = date_from or "2000-01-01", date_to or "2999-12-31"
-    rows = q("""SELECT campaign_id, max(campaign_name) AS campaign_name, adset_id, max(adset_name) AS adset_name, ad_id, max(ad_name) AS ad_name,
+    rows = q("""SELECT campaign_id, arg_max(campaign_name, date) AS campaign_name, adset_id, arg_max(adset_name, date) AS adset_name, ad_id, arg_max(ad_name, date) AS ad_name,
                 sum(spend) AS spend, sum(impressions) AS impressions, sum(clicks) AS clicks, sum(link_clicks) AS link_clicks,
                 sum(purchases) AS meta_purchases, sum(purchase_value) AS meta_value, sum(add_to_cart) AS meta_atc
                 FROM raw_meta_insights WHERE date BETWEEN ? AND ? GROUP BY campaign_id, adset_id, ad_id ORDER BY campaign_id, adset_id, ad_id""", [lo, hi])
@@ -285,14 +290,14 @@ def meta_hierarchy(date_from: str | None = None, date_to: str | None = None, inc
     def camp(cid, name=None):
         if cid not in camps:
             e = ents.get(("campaign", cid), {})
-            camps[cid] = {"id": cid, "level": "campaign", "name": name or e.get("name") or cid, "status": e.get("effective_status"),
+            camps[cid] = {"id": cid, "level": "campaign", "name": e.get("name") or name or cid, "status": e.get("effective_status"),
                           "daily_budget": e.get("daily_budget"), "objective": (ours.get(cid) or {}).get("objective"), "adsets": {}}
         return camps[cid]
 
     def adset(c, aid, name=None):
         if aid not in c["adsets"]:
             e = ents.get(("adset", aid), {})
-            c["adsets"][aid] = {"id": aid, "level": "adset", "campaign_id": c["id"], "name": name or e.get("name") or aid, "status": e.get("effective_status"),
+            c["adsets"][aid] = {"id": aid, "level": "adset", "campaign_id": c["id"], "name": e.get("name") or name or aid, "status": e.get("effective_status"),
                                 "daily_budget": e.get("daily_budget"), "ads": {}}
         return c["adsets"][aid]
 
@@ -300,7 +305,7 @@ def meta_hierarchy(date_from: str | None = None, date_to: str | None = None, inc
         c = camp(r["campaign_id"], r["campaign_name"])
         a = adset(c, r["adset_id"], r["adset_name"])
         e = ents.get(("ad", r["ad_id"]), {})
-        a["ads"][r["ad_id"]] = _meta_lite({"id": r["ad_id"], "level": "ad", "campaign_id": c["id"], "adset_id": a["id"], "name": r["ad_name"] or e.get("name") or r["ad_id"], "status": e.get("effective_status"),
+        a["ads"][r["ad_id"]] = _meta_lite({"id": r["ad_id"], "level": "ad", "campaign_id": c["id"], "adset_id": a["id"], "name": e.get("name") or r["ad_name"] or r["ad_id"], "status": e.get("effective_status"),
                                            "thumbnail_url": e.get("thumbnail_url"), **{k: r[k] or 0 for k in _SUM}})
     if include_idle:  # things that exist in Meta but had no spend in this range
         for (kind, eid), e in ents.items():

@@ -1,9 +1,11 @@
 """People: profiles, users, cohorts, retention, lifetime value and audiences."""
 import re
+from collections import Counter
 from fastapi import HTTPException
 
 from . import user_filters as F
 from .core import _csv, app, one, q, ratio, untracked_sales
+from .meta import campaign_names
 from .orders import _order_filter
 from .placements import label as placement_label
 from .sessions import _addresses
@@ -163,6 +165,14 @@ def _facet(sql: str, args, picked, title=str) -> list[dict]:
     return [{**r, "label": "Not known" if r["value"] == F.UNKNOWN else title(r["value"])} for r in rows]
 
 
+def _name_campaigns(options: list[dict]) -> list[dict]:
+    """Campaign choices that are Meta ids get the campaign's current name. The value stays what the link held, so filtering is unchanged."""
+    names = campaign_names(q)
+    labels = [names.get(o["value"], o["label"]) for o in options]
+    shared = Counter(labels)  # the same name from two choices (an id and a typed name): the id is added to tell them apart
+    return [{**o, "label": f"{label} · {o['value']}" if shared[label] > 1 and label != o["value"] else label} for o, label in zip(options, labels)]
+
+
 @app.get("/api/users/facets")
 def user_facets(date_from: str | None = None, date_to: str | None = None, include_excluded: bool = False, search: str | None = None,
                 preset: str | None = None, filters: str | None = None, only_excluded: bool = False):
@@ -193,6 +203,7 @@ def user_facets(date_from: str | None = None, date_to: str | None = None, includ
         w, a = base(name)
         out[name] = _facet(f"""SELECT label_key AS value, count(*) AS n FROM user_labels WHERE label_key IN ({', '.join('?' * len(keys))})
                                AND person_key IN (SELECT person_key FROM users_360 WHERE {w}) GROUP BY 1 ORDER BY n DESC, 1""", [*keys, *a], chosen.get(name), F.label_title) if keys else []
+    out["campaign"] = _name_campaigns(out["campaign"])
     out["placement"] = []
     if F.have("session_ads"):
         w, a = base("placement")

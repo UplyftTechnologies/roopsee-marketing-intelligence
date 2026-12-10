@@ -42,11 +42,23 @@ function GeoMap({ areas, states, layers, shade, level, focus, onOpen }) {
   useEffect(() => {
     // only India: no background map of the world, just our own state outlines, and no panning or zooming away from the country
     const m = L.map(el.current, { center: [22.5, 82], zoom: 5, zoomSnap: 0.25, maxZoom: 12, maxBounds: [[2, 60], [41, 105]], maxBoundsViscosity: 1, attributionControl: false })
-    m.fitBounds(INDIA)
+    // The furthest-out zoom is the one that shows the whole country. The first fit must not animate: an animated fit
+    // changes the zoom later, so reading it here would give the old, closer zoom and stop "−" short of the full view.
+    m.fitBounds(INDIA, { animate: false })
     m.setMinZoom(m.getZoom())
     bubbles.current = L.layerGroup().addTo(m)
     map.current = m
-    return () => { m.remove(); map.current = null }
+    // a resized box (window, side menu) needs a new furthest-out zoom; a map that was zoomed right out stays that way
+    const resized = new ResizeObserver(() => {
+      const wasOut = m.getZoom() <= m.getMinZoom()
+      m.invalidateSize({ animate: false })
+      m.setMinZoom(0)
+      const out = m.getBoundsZoom(INDIA)
+      if (wasOut) m.fitBounds(INDIA, { animate: false })
+      m.setMinZoom(out)
+    })
+    resized.observe(el.current)
+    return () => { resized.disconnect(); m.remove(); map.current = null }
   }, [])
 
   // state outlines, shaded by the chosen measure at state level

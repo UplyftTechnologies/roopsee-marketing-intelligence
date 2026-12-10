@@ -8,12 +8,14 @@ import json
 import re
 import threading
 import time
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlparse
 
 from fastapi import HTTPException
 
 from .core import app, q
+from .meta import campaign_names
 from .payload import event_params, flat_payload, match_score
 from .sessions import _event_details, _raw_record
 from .supa import ReadOnlySupabase
@@ -294,9 +296,7 @@ def _dims() -> dict:
     try:
         d["ads"] = {r["ad_id"]: r for r in q("SELECT ad_id, name, adset_id, campaign_id, coalesce(spend, 0) AS spend FROM meta_ad_dim")}
         d["adsets"] = {r["adset_id"]: r for r in q("SELECT adset_id, name, campaign_id FROM meta_adset_dim")}
-        d["camps"] = {r["id"]: r["name"] for r in q(
-            "SELECT id, max(name) AS name FROM (SELECT campaign_id AS id, campaign_name AS name FROM raw_meta_insights WHERE campaign_name IS NOT NULL "
-            "UNION ALL SELECT entity_id, name FROM raw_meta_entities WHERE entity_type = 'campaign' AND name IS NOT NULL) GROUP BY 1")}
+        d["camps"] = campaign_names(q)
     except Exception:  # no analytics tables yet: the raw values from the link are shown instead
         pass
     d["ads_by_name"] = {}
@@ -357,6 +357,7 @@ def build_sessions(events: list[dict], now: datetime, include_excluded: bool = F
         by.setdefault(e["session"], []).append(e)
     bad, why = _excluded(events)
     rows, hidden = [], 0
+    per_minute = Counter()  # sessions started in each minute of the day (India time), for the graph: also those past MAX_SESSIONS
     dims = _dims()
     k = {"sessions": 0, "live": 0, "events": 0, "carts": 0, "checkouts": 0, "orders": 0, "people": 0}
     people = set()
@@ -390,6 +391,8 @@ def build_sessions(events: list[dict], now: datetime, include_excluded: bool = F
             "landing": _path(first["page"]),
             "is_excluded": is_bad, "excluded_why": why.get(sid), **attribution(*_utm(evs), dims=dims),
         })
+        began = first["ts"].astimezone(IST)
+        per_minute[began.hour * 60 + began.minute] += 1
         if not is_bad:
             k["sessions"] += 1
             k["live"] += age <= LIVE_S
@@ -400,7 +403,7 @@ def build_sessions(events: list[dict], now: datetime, include_excluded: bool = F
             people.add(first["visitor"] or sid)
     k["people"] = len(people)
     rows.sort(key=lambda r: r["last_at"], reverse=True)
-    return {"kpis": k, "hidden_sessions": hidden, "total": len(rows), "sessions": rows[:MAX_SESSIONS]}
+    return {"kpis": k, "hidden_sessions": hidden, "total": len(rows), "per_minute": dict(per_minute), "sessions": rows[:MAX_SESSIONS]}
 
 
 # ---------------------------------------------------------------- API

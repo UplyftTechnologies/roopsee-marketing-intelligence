@@ -1,6 +1,7 @@
 """Campaigns and ad tagging health."""
 
 from .core import app, one, q, ratio, sess_where
+from .meta import campaign_names
 
 
 @app.get("/api/utm-health")
@@ -55,6 +56,9 @@ def campaigns(date_from: str | None = None, date_to: str | None = None, include_
         min(date_ist) first_day, max(date_ist) last_day
         FROM campaign_performance WHERE {w} GROUP BY 1,2,3,4 HAVING sum(sessions) >= ? ORDER BY greatest(sum(orders), sum(ft_orders), sum(lnd_orders)) DESC, carts DESC, sessions DESC""",
              [date_from or "2000-01-01", date_to or "2999-12-31", min_sessions])
+    names = campaign_names(q)  # a link tag holding a campaign id is shown by its current name
+    for r in rows:
+        r["campaign_name"] = names.get(r["campaign"], r["campaign"])
     tot_s = sum(r["sessions"] for r in rows); tot_c = sum(r["carts"] for r in rows)
     base_cart = ratio(tot_c, tot_s)
     for r in rows:

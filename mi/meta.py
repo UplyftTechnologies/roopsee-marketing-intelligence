@@ -165,6 +165,20 @@ def parse_insight(r: dict, account: str) -> dict:
     }
 
 
+# The name each campaign goes by now. The synced campaign list is the newest; a campaign no longer in it keeps its name from its latest day
+# of spend. (Not max(name): after a rename that picks whichever name is later in the alphabet, which can be the old one.)
+CAMPAIGN_NAMES_SQL = """
+SELECT id, first(name ORDER BY listed DESC, date DESC, name) AS name FROM (
+  SELECT entity_id AS id, name, 1 AS listed, NULL::DATE AS date FROM raw_meta_entities WHERE entity_type = 'campaign' AND name IS NOT NULL
+  UNION ALL SELECT campaign_id, campaign_name, 0, date FROM raw_meta_insights WHERE campaign_name IS NOT NULL AND campaign_id IS NOT NULL
+) GROUP BY 1"""
+
+
+def campaign_names(q) -> dict:
+    """campaign id -> its current name. `q` is the API's query helper."""
+    return {r["id"]: r["name"] for r in q(CAMPAIGN_NAMES_SQL)}
+
+
 def _log(msg: str) -> None:
     print(f"[{datetime.now():%H:%M:%S}] meta: {msg}", flush=True)
 

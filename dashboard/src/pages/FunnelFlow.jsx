@@ -1,7 +1,8 @@
 import { Fragment, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { num, pct, useApi, useFilters, usePersisted } from '../api'
-import { Card, Loading } from '../ui'
+import { Card, CopyBtn, Loading, rowsToTsv } from '../ui'
+import FunnelTables from './FunnelTables'
 
 const share = (a, b) => (b ? a / b : 0)
 const RAMP = ['var(--seq-250)', 'var(--seq-300)', 'var(--seq-350)', 'var(--seq-400)', 'var(--seq-500)', 'var(--seq-600)']
@@ -82,7 +83,10 @@ function Group({ tone, title, note, count, total, view, mode, find, actions, non
           <h3>{title} <span>{num(count)} sessions · {pct(share(count, total), 0)}</span></h3>
           <p className="muted">{note}</p>
         </div>
-        <button type="button" className="btn small" onClick={onOpen} disabled={!count}>Open sessions →</button>
+        <span className="chip-row">
+          {rows.length > 0 && <CopyBtn getText={() => rowsToTsv(none?.value && !find ? [none, ...rows] : rows, [['Group', () => title], ['Event', 'name'], ['Sessions', 'value'], ['% of group', (r) => pct(share(r.value, count), 1)]])} />}
+          <button type="button" className="btn small" onClick={onOpen} disabled={!count}>Open sessions →</button>
+        </span>
       </header>
       {!count ? <div className="muted">No session here.</div> : find && !rows.length ? <div className="muted">No event here matches “{find}”.</div>
         : <Events key={`${mode} ${find}`} rows={rows} total={count} none={!find && none?.value ? none : null} />}
@@ -94,7 +98,11 @@ function Group({ tone, title, note, count, total, view, mode, find, actions, non
 function Split({ title, rows, total, onOpen }) {
   return (
     <div className="ff-split-chart">
-      <b>{title}</b>
+      <div className="row-between" style={{ gap: 8 }}>
+        <b>{title}</b>
+        <CopyBtn getText={() => rowsToTsv(rows, [[title, 'name'], ...(total ? [['Sessions', 'value'], ['% of dropped', (r) => pct(share(r.value, total), 1)]]
+          : [['Reached', 'reached'], ['Dropped', 'dropped'], ['% dropped', (r) => pct(share(r.dropped, r.reached), 1)]])])} />
+      </div>
       <div className="ff-cols">
         {rows.map((r) => <Column key={r.name} name={r.name} top={r.top ?? pct(share(r.dropped, r.reached), 0)} sub={r.sub ?? `${num(r.dropped)} of ${num(r.reached)}`} height={total ? share(r.value, total) : share(r.dropped, r.reached)} title="Open these dropped sessions" onClick={() => onOpen(r.key ?? r.name)} />)}
       </div>
@@ -157,13 +165,13 @@ export default function FunnelFlow({ channel, view, mode, find }) {
     const at = from.getBoundingClientRect().top
     if (n !== chosen && at > window.innerHeight * 0.4) window.scrollBy({ top: at - 170, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
   }
+  const lineOf = (step, i, group) => (kind, value, what) => f.go('sessions', {
+    ...sessionsOf(channel, []),
+    flow: { step: i, group, kind, value, title: `${group === 'went' ? `went from “${step.from}” to “${step.to}”` : `dropped after “${step.from}”`}: ${what}` },
+  })
   const details = (step, i) => {
-    const line = (group) => (kind, value, what) => f.go('sessions', {
-      ...sessionsOf(channel, []),
-      flow: { step: i, group, kind, value, title: `${group === 'went' ? `went from “${step.from}” to “${step.to}”` : `dropped after “${step.from}”`}: ${what}` },
-    })
-    const went = line('went')
-    const dropped = line('dropped')
+    const went = lineOf(step, i, 'went')
+    const dropped = lineOf(step, i, 'dropped')
     const first = mode === 'first'
     return (
           <div className={`ff-inline ${view}`}>
@@ -200,14 +208,18 @@ export default function FunnelFlow({ channel, view, mode, find }) {
   }
   return (
     <Loading state={s}>
-      {(d) => (
+      {(d) => (view === 'table' ? (
+        <FunnelTables data={d} chosen={chosen} onChoose={setChosen} mode={mode} find={find} see={see} stepFlags={STEP_FLAGS} line={(i, group) => lineOf(d.steps[i], i, group)} />
+      ) : (
         <>
-          <Card title="Purchase funnel" sub="green = went on to the following step · red = did not. Select a step to see what those shoppers did.">
+          <Card title="Purchase funnel" sub="green = went on to the following step · red = did not. Select a step to see what those shoppers did."
+            right={<CopyBtn getText={() => rowsToTsv([...d.steps.map((x) => ({ name: x.from, reached: x.reached, continued: x.continued, dropped: x.dropped })), { name: 'Placed an order', reached: d.ordered }],
+              [['Step', 'name'], ['Sessions', 'reached'], ['Went on', 'continued'], ['Dropped', 'dropped']])} />}>
             <Steps steps={d.steps} ordered={d.ordered} chosen={chosen} onChoose={choose} see={see} details={details} />
           </Card>
           <div className="muted">“Went on” counts the sessions that reached both steps, so it can be smaller than the next step’s total.</div>
         </>
-      )}
+      ))}
     </Loading>
   )
 }

@@ -4,6 +4,7 @@ import { api, dur, num, pct, tod, usePersisted } from '../api'
 import { Badge, Card, Chips, ExportBtn, Kpi, Search, Skeleton, Table } from '../ui'
 import { SessionEventsTable } from '../components/profile'
 import FlagRow from '../components/FlagRow'
+import SessionsOverTime from '../components/SessionsOverTime'
 
 const INTERVALS = [[5, '5 seconds'], [10, '10 seconds'], [30, '30 seconds'], [60, '1 minute'], [300, '5 minutes']]  // 10 seconds is the default
 const every = (s) => (s < 60 ? `${s}s` : `${s / 60}m`)
@@ -149,6 +150,8 @@ export default function RealTime() {
   ]
   const rows = filteredSessions.filter((r) => (only === 'all' || (only === 'live' && r.live) || (only === 'product_view' && r.product_view) || (only === 'cart' && r.cart) || (only === 'checkout' && r.checkout) || (only === 'ordered' && r.ordered))
     && (!q || [r.who, r.entry, r.current, r.place, r.source, r.campaign, r.adset, r.ad, r.device, r.session_id, r.last_event].some((v) => String(v || '').toLowerCase().includes(q))))
+  const narrowed = rows.length < data.sessions.length  // by the session filters, the chips or the search
+  const cut = data.total > data.sessions.length
   const stale = data.as_of ? (now - new Date(data.as_of).getTime()) / 1000 : null
 
   return (
@@ -206,6 +209,9 @@ export default function RealTime() {
         <Kpi label="Reached checkout" value={num(k.checkouts)} note={`${pct(k.sessions ? k.checkouts / k.sessions : 0, 1)} of sessions`} onClick={() => setOnly('checkout')} hint="Show sessions that reached checkout" />
         <Kpi label="Orders placed" value={num(k.orders)} note={`${pct(k.sessions ? k.orders / k.sessions : 0, 2)} of sessions`} onClick={() => setOnly('ordered')} hint="Show sessions that ordered" />
       </div>
+
+      <SessionsOverTime rows={rows} totals={cut && !narrowed ? data.per_minute : null} now={data.server_now}
+        note={narrowed ? `only the ${num(rows.length)} sessions shown below` : ''} />
 
       <Card title="Today's sessions" sub={`Click a row to see its events.${data.total > data.sessions.length ? ` Showing the latest ${data.sessions.length} of ${num(data.total)}.` : ''}`}
         right={<ExportBtn rows={rows} name="realtime-sessions" />}>
