@@ -2,10 +2,12 @@ import { useState } from 'react'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { api, day, dt, inr, num, pct, useApi, useFilters, usePersisted } from '../api'
 import { Badge, Card, Chips, Delta, ExportBtn, Kpi, Legend, Loading, RateBar, Search, Table, axis, chartTip, delta } from '../ui'
+import { Competitors, Popular, country } from './gmc/Market'
 
 const TRAFFIC = [{ value: '', label: 'All traffic' }, { value: 'ADS', label: 'Ads' }, { value: 'ORGANIC', label: 'Free listings' }]
-const TABS = [['performance', 'Performance'], ['price', 'Price comparison'], ['health', 'Product health']]
-const VIEWS = [{ value: 'top', label: 'Top' }, { value: 'up', label: 'Rising' }, { value: 'down', label: 'Falling' }]
+// the names Merchant Center uses
+const TABS = [['traffic', 'Traffic'], ['competitors', 'Competitors'], ['popular', 'Popular products'], ['pricing', 'Pricing'], ['health', 'Product health']]
+const VIEWS = [{ value: 'popular', label: 'Popular now' }, { value: 'up', label: 'Trending up' }, { value: 'down', label: 'Trending down' }]
 const TOP = 10
 const NEAR = 0.05  // a price within 5% of the benchmark counts as similar
 // colour follows the traffic type, also when only one is shown
@@ -36,10 +38,14 @@ function pick(rows, view) {
   return rows.filter((r) => r.clicks > 0)
 }
 
-/** Clicks gained or lost, as a number: with a handful of clicks per product, percentages mislead. */
+const onePlace = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+
+/** The change in clicks, written as Merchant Center writes it: a percentage, or "Up from 0". */
 const Change = ({ r }) => {
-  const d = change(r)
-  return <span title={`${num(r.prev_clicks)} clicks in the period before`}><Delta d={{ dir: Math.sign(d), text: d ? signed(d, num) : 'same' }} /></span>
+  if (!r.prev_clicks && !r.clicks) return '–'
+  const share = r.prev_clicks ? (change(r) / r.prev_clicks) * 100 : null
+  const text = share === null ? 'Up from 0' : `${signed(share, (v) => onePlace.format(v))}%`
+  return <span title={`${num(r.clicks)} clicks now, ${num(r.prev_clicks)} in the period before`}><Delta d={{ dir: Math.sign(change(r)), text }} /></span>
 }
 
 const Product = ({ r }) => (
@@ -75,7 +81,7 @@ const More = ({ total, all, setAll }) => (total > TOP
   ? <button type="button" className="btn small" style={{ marginTop: 8 }} onClick={() => setAll(!all)}>{all ? `Show top ${TOP}` : `View all ${num(total)}`}</button>
   : null)
 
-/* ---------- performance ---------- */
+/* ---------- traffic ---------- */
 
 function Daily({ title, metric, rows, sources }) {
   return (
@@ -98,14 +104,14 @@ function Daily({ title, metric, rows, sources }) {
 }
 
 function ProductClicks({ rows, compare }) {
-  const [view, setView] = usePersisted('gmc.perf.view', 'top')
+  const [view, setView] = usePersisted('gmc.traffic.view', 'popular')
   const [all, setAll] = useState(false)
-  const shown = compare ? view : 'top'
+  const shown = compare ? view : 'popular'
   const f = useProductFilter(rows)
   const ordered = pick(f.matched, shown)
   const max = Math.max(1, ...ordered.map((r) => r.clicks))
   const cols = [
-    { label: 'Product', sortBy: 'name', render: (r) => <Product r={r} /> },
+    { label: 'Title', sortBy: 'name', render: (r) => <Product r={r} /> },
     { label: 'Clicks', num: true, sortBy: 'clicks', render: (r) => <RateBar v={r.clicks} max={max} text={num(r.clicks)} /> },
     ...(compare ? [{ label: 'Change', num: true, sortBy: change, render: (r) => <Change r={r} /> }] : []),
     { label: 'Impressions', num: true, sortBy: 'impressions', render: (r) => num(r.impressions) },
@@ -118,30 +124,34 @@ function ProductClicks({ rows, compare }) {
         {f.controls}
       </div>
       <Table id="gmc-perf" cols={cols} rows={all ? ordered : ordered.slice(0, TOP)} scroll={all} resetKey={`${shown}|${f.key}`}
-        empty={f.filtered ? 'No products match.' : shown === 'top' ? 'No clicks in this period.' : `No product is ${shown === 'up' ? 'rising' : 'falling'} in this period.`} />
+        empty={f.filtered ? 'No products match.' : shown === 'popular' ? 'No clicks in this period.' : `No product is trending ${shown} in this period.`} />
       <More total={ordered.length} all={all} setAll={setAll} />
     </Card>
   )
 }
 
-function Group({ id, title, label, rows, compare }) {
+function Group({ id, title, sub, label, rows, compare, tabs, name = (r) => r.name }) {
+  const [view, setView] = usePersisted(`gmc.${id}.view`, 'popular')
   const [all, setAll] = useState(false)
-  const ordered = pick(rows, 'top')
+  const shown = tabs && compare ? view : 'popular'
+  const ordered = pick(rows, shown)
   const max = Math.max(1, ...ordered.map((r) => r.clicks))
   const cols = [
-    { label, sortBy: 'name', render: (r) => r.name },
+    { label, sortBy: name, render: (r) => name(r) },
     { label: 'Clicks', num: true, sortBy: 'clicks', render: (r) => <RateBar v={r.clicks} max={max} text={num(r.clicks)} /> },
     ...(compare ? [{ label: 'Change', num: true, sortBy: change, render: (r) => <Change r={r} /> }] : []),
   ]
   return (
-    <Card title={title} right={<ExportBtn rows={rows} name={`merchant-center-${id}`} fields={[[label, 'name'], ['Clicks', 'clicks'], ['Clicks before', 'prev_clicks'], ['Impressions', 'impressions'], ['Impressions before', 'prev_impressions']]} />}>
-      <Table id={`gmc-${id}`} cols={cols} rows={all ? ordered : ordered.slice(0, TOP)} scroll={all} empty="No clicks in this period." />
+    <Card title={title} sub={sub} right={<ExportBtn rows={ordered} name={`merchant-center-${id}`} fields={[[label, name], ['Clicks', 'clicks'], ['Clicks before', 'prev_clicks'], ['Impressions', 'impressions'], ['Impressions before', 'prev_impressions']]} />}>
+      {tabs && compare && <div style={{ marginBottom: 8 }}><Chips options={VIEWS} value={view} onChange={setView} /></div>}
+      <Table id={`gmc-${id}`} cols={cols} rows={all ? ordered : ordered.slice(0, TOP)} scroll={all} resetKey={shown}
+        empty={shown === 'popular' ? 'No clicks in this period.' : `Nothing is trending ${shown} in this period.`} />
       <More total={ordered.length} all={all} setAll={setAll} />
     </Card>
   )
 }
 
-function Performance({ d, traffic }) {
+function Traffic({ d, traffic }) {
   const compare = !d.prev_partial
   const t = d.totals
   const vs = (cur, prev, kind) => (compare ? delta(cur, prev, kind) : null)
@@ -163,8 +173,10 @@ function Performance({ d, traffic }) {
       </div>
       <ProductClicks rows={d.products} compare={compare} />
       <div className="grid g2 gmc-grid">
-        <Group id="brands" title="Brands" label="Brand" rows={d.brands} compare={compare} />
-        <Group id="types" title="Product types" label="Type" rows={d.types} compare={compare} />
+        <Group id="brands" title="Brands" label="Brand" rows={d.brands} compare={compare} tabs />
+        <Group id="categories" title="Categories of your products" sub="Track customer interest in the categories you sell your products in" label="Category (1st level)" rows={d.categories} compare={compare} tabs />
+        <Group id="countries" title="Where your customers are" sub="Find out which countries show the most interest in your products" label="Customer country" rows={d.countries} compare={compare} name={(r) => country(r.key)} />
+        <Group id="types" title="Product types" sub="From your catalogue" label="Type" rows={d.types} compare={compare} tabs />
       </div>
     </>
   )
@@ -261,7 +273,7 @@ const Setup = ({ st }) => (
 export default function Gmc() {
   const f = useFilters()
   const [traffic, setTraffic] = usePersisted('gmc.traffic', '')
-  const [tab, setTab] = usePersisted('gmc.tab', 'performance')
+  const [tab, setTab] = usePersisted('gmc.view', 'traffic')
   const status = useApi('/gmc/status', {}, { scoped: false })
   const report = useApi('/gmc/report', { traffic })
   const products = useApi('/gmc/products', { traffic })
@@ -277,13 +289,13 @@ export default function Gmc() {
   }
   const rows = products.data?.rows || []
   const counts = {
-    price: rows.filter((r) => r.benchmark && r.gap_share > NEAR).length,
+    pricing: rows.filter((r) => r.benchmark && r.gap_share > NEAR).length,
     health: rows.filter((r) => r.status && HEALTH[0][2](r)).length,
   }
   return (
     <div className="stack">
       <div className="chip-row gmc-bar">
-        <Chips options={TRAFFIC} value={traffic} onChange={setTraffic} />
+        {tab !== 'popular' && <Chips options={TRAFFIC} value={traffic} onChange={setTraffic} />}
         {st?.configured && (
           <div className="gmc-sync">
             <span className="muted" title={st.first_day ? `Account ${st.account_id} · data ${span(st.first_day, st.last_day)}` : `Account ${st.account_id}`}>Synced {st.last_sync ? dt(st.last_sync) : 'never'}</span>
@@ -296,17 +308,16 @@ export default function Gmc() {
       <div className="tabs gmc-tabs" role="tablist" aria-label="Merchant Center views">
         {TABS.map(([key, label]) => (
           <button key={key} type="button" role="tab" aria-selected={tab === key} className={`tab ${tab === key ? 'active' : ''}`} onClick={() => setTab(key)}>
-            {label}{counts[key] > 0 && <span className="count-badge" title={key === 'price' ? 'Products more than 5% dearer' : 'Products needing attention'}>{counts[key]}</span>}
+            {label}{counts[key] > 0 && <span className="count-badge" title={key === 'pricing' ? 'Products more than 5% dearer' : 'Products needing attention'}>{counts[key]}</span>}
           </button>
         ))}
       </div>
-      {tab === 'performance'
-        ? <Loading state={report}>{(d) => (d.ready ? <Performance d={d} traffic={traffic} /> : <Card><div className="empty">Nothing from Merchant Center yet. It appears after the first sync.</div></Card>)}</Loading>
-        : <Loading state={products}>{(d) => (tab === 'price' ? <Prices rows={d.rows} /> : <Health rows={d.rows} />)}</Loading>}
-      <div className="muted" style={{ fontSize: 12 }}>
-        {report.data?.data_to && `Merchant Center data runs to ${day(report.data.data_to)} and the newest days can still change. `}
-        Prices and product status show the latest sync only. The device and internal-traffic filters do not apply here.
-      </div>
+      {tab === 'traffic' && <Loading state={report}>{(d) => (d.ready ? <Traffic d={d} traffic={traffic} /> : <Card><div className="empty">Nothing from Merchant Center yet. It appears after the first sync.</div></Card>)}</Loading>}
+      {tab === 'competitors' && st?.configured && <Competitors traffic={traffic} />}
+      {tab === 'popular' && st?.configured && <Popular />}
+      {(tab === 'pricing' || tab === 'health') && <Loading state={products}>{(d) => (tab === 'pricing' ? <Prices rows={d.rows} /> : <Health rows={d.rows} />)}</Loading>}
+      {tab === 'traffic' && report.data?.data_to && <div className="muted" style={{ fontSize: 12 }}>Merchant Center data runs to {day(report.data.data_to)} and the newest days can still change. The device and internal-traffic filters do not apply here.</div>}
+      {(tab === 'pricing' || tab === 'health') && <div className="muted" style={{ fontSize: 12 }}>Prices and product status show the latest sync only.</div>}
     </div>
   )
 }

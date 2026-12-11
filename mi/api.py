@@ -8,17 +8,18 @@ The code is split by area; this file only wires the parts together and serves th
   overview    overview, funnel, report table, insights          sessions     session list, filters, one session
   orders      orders, order analytics, basket lab               exclusions   rules to hide internal / test / bot traffic
   meta_ads    Meta Ads spend joined to sessions and orders      alerts       what changed this week, and the weekly summary
-  merchant    Google Merchant Center clicks (data: gmc)
+  merchant    Google Merchant Center clicks, prices and product status (data: gmc)
+  market      Merchant Center popular products and competitors (asked live)
   journeys    journey funnels (+ journey_detail: More detail)    presets      saved lists of user actions and the visits that match
   deeper      ads & landing-page cards, ad -> concern -> product segments     people labels shown on Audiences
 The API process owns the DuckDB file (single writer). Reads are not blocked by a rebuild (it is one transaction).
 """
-from . import acquisition, alerts, cache, chats, core, deeper, events, exclusions, geo, journey_detail, journeys, logins, merchant, meta_ads, meta_map, orders, overview, pain, people, placements, presets, price_shoppers, prices, procure, products, realtime, roop_campaigns, searches, segments, sessions, speed, system, updater
+from . import acquisition, alerts, cache, chats, core, deeper, events, exclusions, geo, journey_detail, journeys, logins, market, merchant, meta_ads, meta_map, orders, overview, pain, people, placements, presets, price_shoppers, prices, procure, products, realtime, roop_campaigns, searches, segments, sessions, speed, system, updater
 from .config import ROOT
 from .core import app
 
 # Everything stays reachable as `mi.api.<name>` (tests and scripts use it): copy each part's names into this module.
-for _part in (core, system, overview, acquisition, people, sessions, events, geo, pain, logins, chats, searches, deeper, journeys, journey_detail, placements, presets, segments, roop_campaigns, prices, price_shoppers, procure, products, realtime, speed, orders, exclusions, meta_ads, meta_map, merchant, alerts, updater):
+for _part in (core, system, overview, acquisition, people, sessions, events, geo, pain, logins, chats, searches, deeper, journeys, journey_detail, placements, presets, segments, roop_campaigns, prices, price_shoppers, procure, products, realtime, speed, orders, exclusions, meta_ads, meta_map, merchant, market, alerts, updater):
     globals().update({k: v for k, v in vars(_part).items() if not k.startswith("__")})
 
 # ------------------------------------------------------------------ static dashboard (after `npm run build`); mounted last so it never shadows an /api route

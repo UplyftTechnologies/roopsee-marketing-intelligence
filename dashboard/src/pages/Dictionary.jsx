@@ -202,7 +202,9 @@ const SECTIONS = [
   ]],
   ['Merchant Center', [
     ['Clicks and impressions', 'Counted by Google for your products in ads and free listings, as reported by Merchant Center. They are not the dashboard\u2019s own visits, so the two will not match exactly.'],
-    ['Change', 'Against the same number of days just before the chosen dates. Hidden when the pulled data does not cover that whole earlier period. For products, brands and types it is the number of clicks gained or lost.'],
+    ['Change', 'Against the same number of days just before the chosen dates. Hidden when the pulled data does not cover that whole earlier period. Written as Merchant Center writes it: a percentage, or “Up from 0”. Trending up and down are ordered by the number of clicks gained or lost.'],
+    ['Popular products and brands', 'Google’s weekly list of what shoppers buy from all sellers, by country and category. “Product suggestion”: a product you do not list from a brand you sell. “Brand suggestion”: from a brand you do not sell.'],
+    ['Competitors', 'Sellers shown on Google beside you in a category. Page overlap rate: how often on the same page. Higher position rate: how often above you. Visibility trend: change in how often shown, against the first day.'],
     ['Price benchmark', 'Google\u2019s typical price for the same product at other sellers, beside the price in your product feed. Dearer or cheaper means more than 5% away from it. Latest sync only, no history.'],
     ['Product health', 'Approval status, stock, listed issues and Google\u2019s \u201cclick potential\u201d estimate, as of the latest sync.'],
   ]],

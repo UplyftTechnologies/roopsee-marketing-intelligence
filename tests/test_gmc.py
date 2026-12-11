@@ -8,7 +8,9 @@ from unittest.mock import patch
 
 import duckdb
 
-from mi import gmc, merchant
+from fastapi import HTTPException
+
+from mi import gmc, market, merchant
 from mi.db import RAW_SCHEMAS
 
 SETTINGS = {"account": "123", "key": gmc.ROOT / "no-such-key.json", "since": ""}
@@ -182,6 +184,8 @@ class Report(unittest.TestCase):
         self.assertEqual(products, {"rs/1": ("Acme Glow Serum", "Serum", 9, 2), "rs/2": ("Serum", "Not in catalogue", 0, 5)})
         self.assertEqual([(t["name"], t["clicks"], t["prev_clicks"]) for t in d["types"]], [("Serum", 9, 2), ("Not in catalogue", 0, 5)])
         self.assertEqual((d["totals"]["products"], d["totals"]["prev_products"]), (1, 2))
+        self.assertEqual([(r["key"], r["clicks"], r["prev_clicks"]) for r in d["categories"]], [("Health & Beauty", 9, 7)])
+        self.assertEqual([(r["key"], r["clicks"], r["prev_clicks"]) for r in d["countries"]], [("IN", 9, 2), ("AE", 0, 5)])
         self.assertEqual([(r["key"], r["clicks"], r["prev_clicks"]) for r in d["brands"]], [("acme", 9, 2), ("other", 0, 5)])
         self.assertEqual([r["name"] for r in d["brands"]], ["Acme", "Other"])  # spelled as the catalogue, then the feed, has it
         self.assertEqual((d["totals"]["clicks"], d["totals"]["prev_clicks"]), (9, 7))
@@ -218,6 +222,55 @@ class Report(unittest.TestCase):
     def test_nothing_synced_yet(self):
         self.assertEqual(self.report(), {"ready": False})
         self.assertEqual(self.report(call="gmc_products"), {"ready": False, "rows": []})
+
+
+def best(rank, before=0, own="NOT_IN_INVENTORY", brand_own="NOT_IN_INVENTORY", gtins=(), day=date(2026, 11, 30)):
+    return {"bestSellersProductClusterView": {"reportDate": {"year": day.year, "month": day.month, "day": day.day}, "rank": str(rank), "previousRank": str(before),
+                                              "title": f"Item {rank}", "brand": "Acme", "inventoryStatus": own, "brandInventoryStatus": brand_own,
+                                              "variantGtins": list(gtins), "relativeDemand": "HIGH", "relativeDemandChange": "FLAT"}}
+
+
+class Market:
+    """A Google that answers each view with fixed rows."""
+    def __init__(self, answers):
+        self.answers, self.queries = answers, []
+
+    def search(self, q, page_size=None, one_page=False):
+        self.queries.append(q)
+        return self.answers[q.split(" FROM ")[1].split()[0]]
+
+
+@patch.object(market, "_country", return_value="IN")
+class Popular(unittest.TestCase):
+    def ask(self, client, call, **kw):
+        with patch.object(market, "_client", return_value=client), patch.object(market, "_catalogue", return_value={"rs/1": {"product_id": "RS/1", "image": "https://img/1.jpg", "link": None, "brand": "Acme"}}), \
+                patch.object(market, "price_catalogue", return_value=[{"product_id": "RS/1", "barcode": "8901234567890"}]):
+            return getattr(market, call)(**kw)
+
+    def test_ranks_availability_and_photos_by_barcode(self, _):
+        client = Market({"best_sellers_product_cluster_view": [
+            best(1, 1, own="IN_STOCK", gtins=["08901234567890"]), best(2, 3, brand_own="IN_STOCK"), best(3, 51), best(4, own="OUT_OF_STOCK")]})
+        d = self.ask(client, "gmc_popular")
+        self.assertEqual([(r["rank"], r["change"], r["status"]) for r in d["rows"]], [(1, 0, "yours"), (2, 1, "product"), (3, 48, "brand"), (4, None, "out")])
+        self.assertEqual((d["rows"][0]["image"], d["rows"][0]["id"], d["rows"][1]["image"]), ("https://img/1.jpg", "RS/1", None))
+        self.assertEqual((d["week"], d["weeks"][1]), (date(2026, 11, 30), date(2026, 11, 23)))
+        self.assertIn("report_category_id = 473", client.queries[0])
+        self.assertNotIn("report_date =", client.queries[0])
+
+    def test_only_known_categories_and_real_dates_reach_the_query(self, _):
+        for kw in ({"category": 1}, {"week": "2026-11-30' OR 1"}):
+            with self.assertRaises(HTTPException):
+                self.ask(Market({}), "gmc_popular", **kw)
+
+    def test_competitors_follow_the_traffic_filter(self, _):
+        me = {"domain": "roopsee.com", "isYourDomain": True, "rank": "5", "adsOrganicRatio": 0.5}
+        client = Market({"competitive_visibility_competitor_view": [{"competitiveVisibilityCompetitorView": me}],
+                         "competitive_visibility_top_merchant_view": [],
+                         "competitive_visibility_benchmark_view": [{"competitiveVisibilityBenchmarkView": {"date": {"year": 2026, "month": 11, "day": 1},
+                                                                                                           "yourDomainVisibilityTrend": 5}}]})
+        d = self.ask(client, "gmc_competitors", traffic="ADS", date_from="2026-11-01", date_to="2026-11-28")
+        self.assertEqual((d["similar"][0]["you"], d["similar"][0]["rank"], d["trend"][0]["you"]), (True, 5, 5))
+        self.assertTrue(all("traffic_source = 'ADS'" in q and "BETWEEN '2026-11-01' AND '2026-11-28'" in q for q in client.queries))
 
 
 if __name__ == "__main__":

@@ -1,10 +1,15 @@
 # Merchant Center page: set-up
 
-**Catalog & pricing → Merchant Center** has three views, each for all traffic, ads or free listings:
+**Catalog & pricing → Merchant Center** has five tabs, named as in Merchant Center:
 
-* **Performance**: clicks, impressions and click rate by day, product, brand and product type, compared with the same number of days before.
-* **Price comparison**: your price against Google's benchmark for the same product.
+* **Traffic**: clicks, impressions and click rate by day, products, brands, categories, customer countries and product types, compared with the same number of days before.
+* **Competitors**: your visibility trend, sellers similar to you and the top merchants of a category.
+* **Popular products**: what shoppers buy on Google from all sellers, by week and category, with what you could add.
+* **Pricing**: your price against Google's benchmark for the same product.
 * **Product health**: approval status, issues, stock and click potential.
+
+Competitors and Popular products are asked from Google when you open them (kept for 5 minutes), so they need a connection. The rest comes from the last sync.
+Merchant Center's AI performance, Promotions and Audience tabs have no report in Google's API, so they are not here.
 
 The dashboard only reads. It signs in to Google as a *service account* (a login for a program) whose key file stays on this computer. You do these steps once, on one computer.
 
@@ -67,5 +72,6 @@ Then open **Merchant Center** in the dashboard and press **Sync Merchant Center 
 * Sources: the Merchant API reports `product_performance_view`, `product_view` and `price_competitiveness_product_view`. Product ids are the ids in the product feed: the Roopsee Product-ids, which Google writes in lower case. Photos, names and product types come from the catalogue.
 * Price comparison and product health are what Google said at the latest sync; no history is kept.
 * **Change** compares with the same number of days just before the chosen dates. It is hidden when the pulled data does not cover that whole earlier period.
-* **Rising / Falling** are ordered by the number of clicks gained or lost, not by percentage.
+* **Trending up / down** are ordered by the number of clicks gained or lost; the change is written as a percentage, or "Up from 0".
+* **Popular products** photos appear only where the barcode matches your catalogue: Google sends none.
 * Dates are in the Merchant Center account's time zone. Each sync re-reads the last 7 days, because recent numbers can still change.

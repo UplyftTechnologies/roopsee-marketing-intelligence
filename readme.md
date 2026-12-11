@@ -17,7 +17,7 @@ mi/system.py       status, refresh jobs, data health                mi/people.py
 mi/overview.py     overview, funnel, report table, insights         mi/sessions.py     session list, filters, one session
 mi/realtime.py     today's sessions, live from Supabase (Real Time page)
 mi/orders.py       orders, order analytics, basket lab              mi/exclusions.py   hide internal / test / bot traffic
-mi/gmc.py          Google Merchant Center sync (read only)          mi/merchant.py     the Merchant Center page
+mi/gmc.py          Google Merchant Center sync (read only)          mi/merchant.py     the Merchant Center page (and mi/market.py)
 mi/meta_ads.py     Meta Ads joined to sessions and orders           mi/alerts.py       what changed this week, weekly summary
 mi/payload.py      which event payload fields are kept              tests/             safety checks (see "Tests")
 ```
@@ -126,7 +126,7 @@ ad types come from the creative (`mi/meta_map.py`). Both axes have a Log / Linea
 
 ## Merchant Center (Catalog & pricing → Merchant Center)
 
-Clicks from Google by day, product, brand and type (ads or free listings, compared with the period before), your prices against Google's benchmark, and product status. Read only. It needs a Google Cloud service account added to your Merchant Center account and `GMC_ACCOUNT_ID` in `.env`: see [docs/google-merchant.md](docs/google-merchant.md).
+Traffic from Google (ads or free listings, compared with the period before), competitors, popular products, your prices against Google's benchmark, and product status. Read only. It needs a Google Cloud service account added to your Merchant Center account and `GMC_ACCOUNT_ID` in `.env`: see [docs/google-merchant.md](docs/google-merchant.md).
 
 ## Real Time (Overview → Real Time)
 

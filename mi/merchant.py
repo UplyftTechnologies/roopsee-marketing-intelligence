@@ -120,9 +120,11 @@ def gmc_report(date_from: str | None = None, date_to: str | None = None, traffic
     spelling = {c["brand"].strip().lower(): c["brand"].strip() for c in cat.values() if c["brand"]}  # Google writes brands in lower case too
     for r in brands:
         r["name"] = spelling.get(r["key"], r["name"])
+    categories = _grouped(p, "coalesce(nullif(trim(category), ''), '(not set)')", "category")
+    countries = _grouped(p, "coalesce(nullif(country, ''), 'ZZ')", "country")
     return {"ready": True, "from": start, "to": p["end"], "prev_from": p["prev_start"], "prev_to": p["prev_end"], "data_from": p["first"], "data_to": p["last"],
             "prev_partial": p["prev_start"] < p["first"], "totals": totals, "daily": daily, "products": products,
-            "brands": brands,
+            "brands": brands, "categories": categories, "countries": countries,
             "types": sorted(types.values(), key=lambda t: (-t["clicks"], -t["prev_clicks"], t["key"]))}
 
 

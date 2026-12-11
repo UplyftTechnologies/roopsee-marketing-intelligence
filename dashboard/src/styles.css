@@ -344,7 +344,7 @@ tr.lv-live td:first-child { box-shadow: inset 3px 0 0 var(--good); }
 
 /* Merchant Center page */
 .gmc-bar { justify-content: space-between; }
-.gmc-sync { display: flex; gap: 10px; align-items: center; font-size: 12px; }
+.gmc-sync { display: flex; gap: 10px; align-items: center; font-size: 12px; margin-left: auto; }
 .gmc-tabs { padding: 0; border-bottom: 1px solid var(--border); }
 .gmc-grid > .card { min-width: 0; }
 .gmc-filters { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
@@ -357,3 +357,4 @@ tr.lv-live td:first-child { box-shadow: inset 3px 0 0 var(--good); }
 .gmc-charts .export-follow { display: none; }
 .kpis.gmc-tiles { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
 .rt-type { margin-left: auto; }
+tr.gmc-you td { background: var(--surface-2); font-weight: 600; }
