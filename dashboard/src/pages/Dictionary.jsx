@@ -200,6 +200,12 @@ const SECTIONS = [
     ['City and state (visitor)', 'Looked up from the visitor’s IP address. Mobile networks and VPNs can put someone in the wrong city.'],
     ['Delivery pincode, city and state', 'Where the person wants delivery: their saved address first, then their latest order, then the last pincode they typed. The place for a pincode is learned from saved addresses and orders.'],
   ]],
+  ['Merchant Center', [
+    ['Clicks and impressions', 'Counted by Google for your products in ads and free listings, as reported by Merchant Center. They are not the dashboard\u2019s own visits, so the two will not match exactly.'],
+    ['Change', 'Against the same number of days just before the chosen dates. Hidden when the pulled data does not cover that whole earlier period. For products, brands and types it is the number of clicks gained or lost.'],
+    ['Price benchmark', 'Google\u2019s typical price for the same product at other sellers, beside the price in your product feed. Dearer or cheaper means more than 5% away from it. Latest sync only, no history.'],
+    ['Product health', 'Approval status, stock, listed issues and Google\u2019s \u201cclick potential\u201d estimate, as of the latest sync.'],
+  ]],
   ['Data and trust', [
     ['Hidden (excluded) traffic', 'Staff, test, development, bot and non-India traffic, and anything you add on the Exclusions page. It is flagged, never deleted, and can be shown again from the “Internal traffic” menu.'],
     ['Dates and time zone', 'All dates and times are Indian Standard Time (IST).'],

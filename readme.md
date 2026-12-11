@@ -17,6 +17,7 @@ mi/system.py       status, refresh jobs, data health                mi/people.py
 mi/overview.py     overview, funnel, report table, insights         mi/sessions.py     session list, filters, one session
 mi/realtime.py     today's sessions, live from Supabase (Real Time page)
 mi/orders.py       orders, order analytics, basket lab              mi/exclusions.py   hide internal / test / bot traffic
+mi/gmc.py          Google Merchant Center sync (read only)          mi/merchant.py     the Merchant Center page
 mi/meta_ads.py     Meta Ads joined to sessions and orders           mi/alerts.py       what changed this week, weekly summary
 mi/payload.py      which event payload fields are kept              tests/             safety checks (see "Tests")
 ```
@@ -123,6 +124,10 @@ filters for placement, app, audience, image or video, campaign, ad set and ad. I
 engagement, rates and costs (`dashboard/src/pages/map/metrics.js`), filters by campaign, ad set, ad type and active ads, and a daily chart for the ad you click. It needs the Meta sync (`META_ACCESS_TOKEN`);
 ad types come from the creative (`mi/meta_map.py`). Both axes have a Log / Linear switch (`dashboard/src/pages/map/layout.js`).
 
+## Merchant Center (Catalog & pricing → Merchant Center)
+
+Clicks from Google by day, product, brand and type (ads or free listings, compared with the period before), your prices against Google's benchmark, and product status. Read only. It needs a Google Cloud service account added to your Merchant Center account and `GMC_ACCOUNT_ID` in `.env`: see [docs/google-merchant.md](docs/google-merchant.md).
+
 ## Real Time (Overview → Real Time)
 
 Today's visits as they happen, grouped by session, or one earlier day chosen with the date box at the top. Unlike every other page it does **not** read the
@@ -134,7 +139,7 @@ within 2 seconds count once. **Who** shows a logged-in visitor's account name, o
 Phone / email / channel exclusion rules need the stitched identity, so they only apply on the other pages after a Refresh (a past day can therefore differ
 by a few sessions from the Sessions page).
 
-**Sessions over time** counts the sessions started per hour or per minute from 12 am; drag the handles under the per-minute graph to zoom. **Compare with** draws
+**Sessions over time** counts the sessions started per hour or per minute from 12 am; drag the handles under the per-minute graph to zoom. **Bar / Line** switches how it is drawn. **Compare with** draws
 up to 3 other dates over the day on screen, with each date's total and, when today is among them, its total by the current time. The session filters, the
 chips and the search box apply to every date.
 

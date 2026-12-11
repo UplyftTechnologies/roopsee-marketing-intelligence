@@ -157,7 +157,7 @@ def ensure_venv_and_deps() -> None:
     if not VENV_PY.exists():
         say("Creating the Python environment (one time)...")
         run([sys.executable, "-m", "venv", str(ROOT / ".venv")])
-    ok = subprocess.run([str(VENV_PY), "-c", "import duckdb, fastapi, uvicorn, pytz, requests, pandas, scrapling"],
+    ok = subprocess.run([str(VENV_PY), "-c", "import duckdb, fastapi, uvicorn, pytz, requests, pandas, scrapling, google.auth"],
                         capture_output=True).returncode == 0
     if not ok:
         say("Installing Python packages (one time, about a minute)...")

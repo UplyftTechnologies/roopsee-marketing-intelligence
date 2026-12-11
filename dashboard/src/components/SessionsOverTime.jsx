@@ -27,6 +27,7 @@ function Tip({ active, payload, series, today }) {
  *  `series`: the day on screen first, then the compared ones: {date, color, counts: {minute of day: sessions} or null while loading, last: its last minute, error}. */
 function SessionsOverTime({ series, today, onAdd, onRemove, onRetry, note }) {
   const [by, setBy] = usePersisted('realtime.graph.by', 'hour')
+  const [type, setType] = usePersisted('realtime.graph.type', 'bar')
   const [zoom, setZoom] = useState({ from: 0, to: null })  // per minute: the stretch chosen under the graph; `to` null = keep up with the newest minute
   const main = series[0]
   const comparing = series.length > 1
@@ -61,6 +62,7 @@ function SessionsOverTime({ series, today, onAdd, onRemove, onRetry, note }) {
     by === 'minute' && 'drag the handles under the graph to zoom',
     note,
   ]
+  const Chart = type === 'line' ? LineChart : BarChart
   const common = { data, margin: { left: 0, right: 12, top: 8, bottom: 0 } }
   const frame = [
     <CartesianGrid key="grid" stroke="var(--grid)" vertical={false} />,
@@ -82,6 +84,9 @@ function SessionsOverTime({ series, today, onAdd, onRemove, onRetry, note }) {
         {full ? <span className="muted">Up to {MAX_COMPARE} dates: remove one to add another.</span>
           : <DayInput value="" max={today} onPick={onAdd} label="Compare with another date" clear />}
         {zoom.from > 0 || zoom.to != null ? by === 'minute' && <button type="button" className="btn small" onClick={() => setZoom({ from: 0, to: null })}>Reset zoom</button> : null}
+        <span className="chip-row rt-type" role="group" aria-label="Graph type">
+          <Chips value={type} onChange={setType} options={[{ value: 'bar', label: 'Bar' }, { value: 'line', label: 'Line' }]} />
+        </span>
       </div>
       {comparing && (
         <div className="rt-days">
@@ -98,25 +103,21 @@ function SessionsOverTime({ series, today, onAdd, onRemove, onRetry, note }) {
       )}
       <div role="img" aria-label={`Sessions per ${by}: ${ready.map((s) => `${dayName(s.date, today)} ${total(s, s.last)}`).join(', ')}`}>
         <ResponsiveContainer width="100%" height={by === 'minute' ? 260 : 220}>
-          {by === 'hour' && !comparing ? (
-            <BarChart {...common} barCategoryGap="20%">
-              {frame}
-              <Tooltip content={<Tip series={series} today={today} />} cursor={{ fill: 'var(--surface-2)', opacity: 0.7 }} />
-              <Bar dataKey={main.date} fill={main.color} radius={[4, 4, 0, 0]} maxBarSize={28} isAnimationActive={false} />
-            </BarChart>
-          ) : (
-            <LineChart {...common}>
-              {frame}
-              <Tooltip content={<Tip series={series} today={today} />} />
-              {[...ready].reverse().map((s) => (  // the day on screen is drawn last, on top
+          <Chart {...common} barCategoryGap={by === 'hour' ? '20%' : '10%'} barGap={0}>
+            {frame}
+            <Tooltip content={<Tip series={series} today={today} />} cursor={type === 'line' ? true : { fill: 'var(--surface-2)', opacity: 0.7 }} />
+            {type === 'line'
+              ? [...ready].reverse().map((s) => (  // the day on screen is drawn last, on top
                 <Line key={s.date} dataKey={s.date} type="linear" stroke={s.color} strokeWidth={s === main ? 2 : 1.5} dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
+              ))
+              : ready.map((s) => (  // compared dates stand side by side, the day on screen first
+                <Bar key={s.date} dataKey={s.date} fill={s.color} radius={by === 'hour' ? [4, 4, 0, 0] : [2, 2, 0, 0]} maxBarSize={28} isAnimationActive={false} />
               ))}
-              {by === 'minute' && (
-                <Brush dataKey="label" height={26} travellerWidth={10} stroke="var(--text-muted)" fill="var(--surface-2)" startIndex={from} endIndex={to}
-                  onChange={({ startIndex, endIndex }) => setZoom({ from: startIndex, to: endIndex >= data.length - 1 ? null : endIndex })} />
-              )}
-            </LineChart>
-          )}
+            {by === 'minute' && (
+              <Brush dataKey="label" height={26} travellerWidth={10} stroke="var(--text-muted)" fill="var(--surface-2)" startIndex={from} endIndex={to}
+                onChange={({ startIndex, endIndex }) => setZoom({ from: startIndex, to: endIndex >= data.length - 1 ? null : endIndex })} />
+            )}
+          </Chart>
         </ResponsiveContainer>
       </div>
     </Card>

@@ -64,6 +64,17 @@ RAW_SCHEMAS = {
         "thumbnail_url": "VARCHAR", "image_url": "VARCHAR", "created_time": "TIMESTAMPTZ",
         "object_type": "VARCHAR", "video_id": "VARCHAR", "product_set_id": "VARCHAR",
     },
+    "raw_gmc_performance": {  # Google Merchant Center: clicks and impressions (mi/gmc.py)
+        "date": "DATE", "offer_id": "VARCHAR", "title": "VARCHAR", "brand": "VARCHAR", "category": "VARCHAR", "country": "VARCHAR",
+        "marketing_method": "VARCHAR", "clicks": "BIGINT", "impressions": "BIGINT",
+    },
+    "raw_gmc_products": {  # the products Google holds now: replaced on every sync
+        "offer_id": "VARCHAR", "title": "VARCHAR", "brand": "VARCHAR", "status": "VARCHAR", "click_potential": "VARCHAR", "availability": "VARCHAR",
+        "price": "DOUBLE", "issues": "VARCHAR",
+    },
+    "raw_gmc_prices": {  # Google's price benchmark per product: replaced on every sync
+        "offer_id": "VARCHAR", "country": "VARCHAR", "price": "DOUBLE", "benchmark": "DOUBLE",
+    },
     "raw_customer_address": {
         "id": "BIGINT", "user_id": "VARCHAR", "city": "VARCHAR", "state": "VARCHAR", "pincode": "VARCHAR",
         "is_default": "BOOLEAN", "created_at": "TIMESTAMPTZ", "latitude": "DOUBLE", "longitude": "DOUBLE",

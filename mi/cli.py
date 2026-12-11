@@ -10,6 +10,7 @@ compact    shrink the database file after deleting data (stop the dashboard firs
 purge      python -m mi.cli purge 365 [--yes]   delete raw events older than N days (dry run unless --yes)
 prices     python -m mi.cli prices [nykaa|tira|purplle]   refresh competitor prices (same as the button on the Price intelligence tab)
 prices-check  check the shared price key (read only; docs/price-sync.md)
+gmc        python -m mi.cli gmc check | register <email> | sync   Google Merchant Center (docs/google-merchant.md)
 
 NOTE: DuckDB allows a single writer. Stop `serve` before running extract/transform from the CLI,
 or just use the "Refresh data" button in the dashboard, which runs the same code inside the server.
@@ -87,6 +88,9 @@ def main(argv: list[str]) -> int:
         finally:
             con.close()
         return 0
+    if cmd == "gmc":
+        from . import gmc
+        return gmc.cli(argv[1:])
     if cmd == "prices-check":
         from . import core, price_sync
         try:

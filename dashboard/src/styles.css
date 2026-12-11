@@ -341,3 +341,19 @@ tr.lv-live td:first-child { box-shadow: inset 3px 0 0 var(--good); }
 .lv-facts b { font-size: 14px; }
 .lv-fact-wide { flex: 1 1 auto; }
 .lv-tl { overflow: auto; min-height: 0; margin-top: 8px; }
+
+/* Merchant Center page */
+.gmc-bar { justify-content: space-between; }
+.gmc-sync { display: flex; gap: 10px; align-items: center; font-size: 12px; }
+.gmc-tabs { padding: 0; border-bottom: 1px solid var(--border); }
+.gmc-grid > .card { min-width: 0; }
+.gmc-filters { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+.gmc-prod { display: flex; gap: 10px; align-items: center; min-width: 220px; }
+.gmc-prod img, .gmc-noimg { width: 40px; height: 40px; flex: none; object-fit: contain; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
+.gmc-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.gmc-pick > .kpi { height: 100%; }
+.gmc-pick.on > .kpi { border-color: var(--series-1); box-shadow: 0 0 0 1px var(--series-1); }
+.gmc-tabs .count-badge { margin-left: 6px; }
+.gmc-charts .export-follow { display: none; }
+.kpis.gmc-tiles { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+.rt-type { margin-left: auto; }

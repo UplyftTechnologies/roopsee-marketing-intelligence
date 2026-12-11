@@ -19,7 +19,7 @@ TTL = 300                  # seconds: a backstop for anything that changes by it
 KEEP = 150                 # answers kept
 BIGGEST = 4_000_000        # bytes: larger answers are not kept
 SLOW = 1.0                 # seconds: slower requests are written to the server window
-LIVE = ("/api/meta", "/api/jobs", "/api/health", "/api/update", "/api/refresh", "/api/prices/status", "/api/ad-image", "/api/geo/states", "/api/realtime")
+LIVE = ("/api/meta", "/api/jobs", "/api/health", "/api/update", "/api/refresh", "/api/prices/status", "/api/ad-image", "/api/geo/states", "/api/realtime", "/api/gmc/status")
 
 QUIET = ("/api/journey-presets/match", "/api/prices/sync")  # POSTs that only read, or that call changed() themselves
 

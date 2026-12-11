@@ -2,7 +2,7 @@
 import re
 from datetime import date, datetime, timedelta, timezone
 
-from . import adimages, core, extract, meta as meta_mod, transform
+from . import adimages, core, extract, gmc, meta as meta_mod, transform
 from .transform import EXCLUSION_KINDS
 from .cache import memo
 from .core import JOB, _run_job, app, has_tables, one, q
@@ -44,6 +44,12 @@ def refresh(mode: str = "full"):
                     adimages.cache(core.CON.cursor())
                 except Exception as e:  # keep the refresh going; the error is shown on the Meta Ads page
                     meta_mod.record_error(core.CON.cursor(), e)
+            if gmc.configured():
+                JOB["message"] = "pulling Merchant Center"
+                try:
+                    gmc.sync(core.CON.cursor())
+                except Exception as e:  # shown on the Merchant Center page
+                    gmc.record_error(core.CON.cursor(), e)
         JOB["message"] = "rebuilding the analytics tables"
         transform.run(core.CON.cursor(), progress=lambda m: JOB.update(message=m))
     _run_job(f"refresh:{mode}", fn)
