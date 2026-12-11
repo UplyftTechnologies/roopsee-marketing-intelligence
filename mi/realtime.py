@@ -1,15 +1,17 @@
-"""Real Time: today's sessions, built live from Supabase `event_log` (not from the local DuckDB copy, which only moves on Refresh).
+"""Real Time: one day's sessions (today, live, unless another date is asked for), built from Supabase `event_log` (not from the local DuckDB copy,
+which only moves on Refresh).
 
 Read-only: it uses the same GET-only client as the extract. The API keeps today's events in memory and, on each request, pulls only what is
 new (a small overlap is re-read and removed by event id). The day is the IST calendar day; at midnight the memory starts again.
+An earlier day is read once and kept in memory (the last few asked for), and its sessions are built the same way, so days can be compared.
 The exclusion rules (internal / test / bot traffic) are applied to the raw rows here, so the page matches the other pages' "hide internal" default.
 """
 import json
 import re
 import threading
 import time
-from collections import Counter
-from datetime import datetime, timedelta, timezone
+from collections import Counter, OrderedDict
+from datetime import date as Date, datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlparse
 
 from fastapi import HTTPException
@@ -25,7 +27,9 @@ PAGE = 1000
 OVERLAP = timedelta(seconds=45)  # events can be stored a little out of order: always re-read the last 45 seconds
 MIN_GAP_S = 3.0                  # several open tabs never hit Supabase more often than this
 LIVE_S = 300                     # a session with an event in the last 5 minutes is "live"
-MAX_SESSIONS = 1500               # rows sent to the page (newest activity first); the totals still count every session
+MAX_SESSIONS = 5000              # rows sent to the page (newest activity first); the totals still count every session
+KEEP_DAYS = 6                    # earlier days kept in memory: the one on screen, up to three compared with it, and a couple more
+SETTLED = timedelta(minutes=10)  # a day read this long after its midnight is complete
 COLUMNS = ("id,session_id,visitor_id,user_id,user_name,event_name,page_link,referrer,device,browser,city,region,country,ip_address,"
            "created_at,value,extra_data")
 
@@ -77,11 +81,16 @@ def _day_start(now: datetime | None = None) -> datetime:
     return n.replace(hour=0, minute=0, second=0, microsecond=0)
 
 
-def _fetch(sb, start: datetime) -> list[dict]:
-    """Every event with created_at >= start, paged by created_at."""
+def _between(start: datetime, end: datetime | None):
+    """The created_at filter: from `start`, and before `end` when there is one."""
+    return f"gte.{start.isoformat()}" if end is None else [f"gte.{start.isoformat()}", f"lt.{end.isoformat()}"]
+
+
+def _fetch(sb, start: datetime, end: datetime | None = None) -> list[dict]:
+    """Every event with created_at >= start (and < end, when given), paged by created_at."""
     out, cursor = [], start
     while True:
-        rows = sb.select("event_log", {"select": COLUMNS, "created_at": f"gte.{cursor.isoformat()}", "order": "created_at.asc,id.asc", "limit": PAGE})
+        rows = sb.select("event_log", {"select": COLUMNS, "created_at": _between(cursor, end), "order": "created_at.asc,id.asc", "limit": PAGE})
         out.extend(rows)
         if len(rows) < PAGE:
             return out
@@ -135,6 +144,60 @@ def refresh(force: bool = False) -> dict:
             _rt_state["cursor"] = today
         _rt_state.update(error=None, pulled_at=now, as_of=datetime.now(IST))
         return _rt_state
+
+
+# ---------------------------------------------------------------- earlier days
+_past: OrderedDict = OrderedDict()  # date -> {"events", "as_of", "error"}, the least recently asked for first
+_past_lock = threading.Lock()
+_day_locks: dict = {}               # one per date, so two requests for a day read it once and today's polling never waits for it
+
+
+def _parse_day(text: str | None) -> Date | None:
+    """The date asked for, or None for today."""
+    if not text:
+        return None
+    try:
+        day = Date.fromisoformat(text)
+    except ValueError:
+        raise HTTPException(400, "date must be YYYY-MM-DD")
+    today = _day_start().date()
+    if day > today:
+        raise HTTPException(400, "That date has not happened yet")
+    return None if day == today else day
+
+
+def _bounds(day: Date) -> tuple[datetime, datetime]:
+    start = datetime(day.year, day.month, day.day, tzinfo=IST)
+    return start, start + timedelta(days=1)
+
+
+def past_day(day: Date, force: bool = False) -> dict:
+    """All events of an earlier day, from memory when it was already read in full."""
+    start, end = _bounds(day)
+    with _past_lock:
+        lock = _day_locks.setdefault(day, threading.Lock())
+    with lock:
+        with _past_lock:
+            got = _past.get(day)
+        # a day read just after its midnight may still be missing events that were stored late: read it again after a minute
+        if got and not force and (got["as_of"] >= end + SETTLED or datetime.now(IST) - got["as_of"] < timedelta(seconds=60)):
+            with _past_lock:
+                if day in _past:
+                    _past.move_to_end(day)
+            return got
+        try:
+            rows = _fetch(ReadOnlySupabase(), start, end)
+        except Exception as e:
+            if got:
+                return {**got, "error": str(e)[:200]}
+            raise HTTPException(502, f"Could not read {day} from Supabase: {str(e)[:200]}")
+        got = {"events": {r["id"]: _slim_event(r) for r in rows}, "as_of": datetime.now(IST), "error": None}
+        with _past_lock:
+            _past[day] = got
+            _past.move_to_end(day)
+            while len(_past) > KEEP_DAYS:
+                _past.popitem(last=False)
+        return got
 
 
 # ---------------------------------------------------------------- hiding internal / test / bot traffic
@@ -408,15 +471,19 @@ def build_sessions(events: list[dict], now: datetime, include_excluded: bool = F
 
 # ---------------------------------------------------------------- API
 @app.get("/api/realtime")
-def realtime(include_excluded: bool = False, refresh_now: bool = False):
-    st = refresh(force=refresh_now)
+def realtime(include_excluded: bool = False, refresh_now: bool = False, date: str | None = None):
+    """date = YYYY-MM-DD (India time) for an earlier day; left out (or today's date) for today, live."""
+    day = _parse_day(date)
+    st = refresh(force=refresh_now) if day is None else past_day(day, force=refresh_now)
     now = datetime.now(timezone.utc)
     with _lock:
         events = list(st["events"].values())
         as_of, err = st["as_of"], st["error"]
-    out = build_sessions(events, now, include_excluded)
-    return {"day": str(_day_start().date()), "as_of": as_of.isoformat() if as_of else None, "feed_error": err, "live_window_s": LIVE_S,
-            "stages": STAGES, "server_now": now.isoformat(), **out}
+    # nothing is "live" on an earlier day, also in the first minutes after its midnight
+    seen_at = now if day is None else max(now, _bounds(day)[1] + timedelta(seconds=LIVE_S + 1))
+    out = build_sessions(events, seen_at, include_excluded)
+    return {"day": str(day or _day_start().date()), "today": day is None, "as_of": as_of.isoformat() if as_of else None, "feed_error": err,
+            "live_window_s": LIVE_S, "stages": STAGES, "server_now": now.isoformat(), **out}
 
 
 def _page_type(path: str) -> str:
@@ -460,20 +527,26 @@ def session_events(rows: list[dict]) -> list[dict]:
 
 
 @app.get("/api/realtime/session")
-def realtime_session(session_id: str):
-    """One live session's events, in the same shape as the Sessions page. Read straight from Supabase for this one session, so the page keeps no payloads in memory."""
-    st = refresh()
+def realtime_session(session_id: str, date: str | None = None):
+    """One session's events, in the same shape as the Sessions page. Read straight from Supabase for this one session, so the page keeps no payloads in memory.
+    For an earlier date only that day's events are returned, to match the row that was clicked."""
+    day = _parse_day(date)
+    st = refresh() if day is None else past_day(day)
     with _lock:
         known = any(e["session"] == session_id for e in st["events"].values())
+    missing = "No events for this session on that day"
     if not known:
-        raise HTTPException(404, "No events for this session today")
+        raise HTTPException(404, missing)
     sb = ReadOnlySupabase()
-    rows = sb.select("event_log", {"select": "*", "session_id": f"eq.{session_id}", "order": "created_at.asc,id.asc", "limit": 3000})
+    query = {"select": "*", "order": "created_at.asc,id.asc", "limit": 3000}
+    if day is not None:
+        query["created_at"] = _between(*_bounds(day))
+    rows = sb.select("event_log", {**query, "session_id": f"eq.{session_id}"})
     if not rows:  # the session id lives only in the payload for these events
         try:
-            rows = sb.select("event_log", {"select": "*", "extra_data->>sessionId": f"eq.{session_id}", "order": "created_at.asc,id.asc", "limit": 3000})
+            rows = sb.select("event_log", {**query, "extra_data->>sessionId": f"eq.{session_id}"})
         except Exception:
             rows = []
     if not rows:
-        raise HTTPException(404, "No events for this session today")
+        raise HTTPException(404, missing)
     return {"session_id": session_id, "events": session_events(rows)}

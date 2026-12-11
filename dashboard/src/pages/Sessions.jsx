@@ -26,8 +26,13 @@ const PRESETS = [
   ['ordered', 'Ordered', ['order'], [], 'any', 'ordered'],
 ]
 const STAGE_SHORT = ['Browsed', 'Product', 'Cart', 'Checkout', 'Payment', 'Ordered']
-const TEXT_SORTS = ['name', 'email', 'channel', 'city', 'device', 'campaign', 'pincode']
+const TEXT_SORTS = ['name', 'email', 'channel', 'city', 'device', 'campaign', 'adset_name', 'ad_name', 'pincode']
 const same = (a, b) => a.length === b.length && a.every((x) => b.includes(x))
+
+/** A campaign / ad set / ad name, shortened; the full name and the id show on hover. */
+const AdName = ({ name, id }) => (name
+  ? <span className="trunc" style={{ display: 'inline-block', maxWidth: 190, verticalAlign: 'bottom' }} title={id && id !== name && id !== '(not set)' ? `${name}\nid: ${id}` : name}>{name}</span>
+  : <span className="muted">–</span>)
 
 function OrderValue({ r }) {
   if (r.order_value) return <span title={r.order_statuses}><b>{inr(r.order_value)}</b>{r.order_count > 1 ? <span className="muted"> ×{r.order_count}</span> : null}</span>
@@ -146,7 +151,7 @@ export default function Sessions() {
         </div>
       )}
       <div className="chip-row">
-        <Search value={search} onChange={setSearch} placeholder="Search session id, IP, phone, name, email, city, campaign, pincode, or an event name (add_to_cart)…" />
+        <Search value={search} onChange={setSearch} placeholder="Search session id, IP, phone, name, email, city, campaign, ad set, ad, pincode, or an event name (add_to_cart)…" />
         <Chips value={only} onChange={setOnly} options={[{ value: 'counted', label: 'Normal view' }, { value: 'excluded', label: 'Only hidden (excluded)' }]} />
         <button type="button" className={`btn ${nFilters ? 'primary' : ''}`} aria-expanded={panel} onClick={() => setPanel(!panel)}>
           Session filters{nFilters ? ` · ${nFilters}` : ''} {panel ? '▴' : '▾'}
@@ -230,7 +235,7 @@ export default function Sessions() {
           const chosen = rows.filter((r) => sel.has(r.session_id))
           return (
             <Card title={`${num(total)} sessions`} sub="click a row for the full session · click a column title to sort · tick rows to exclude them in bulk"
-              right={<ExportBtn name="sessions" rows={rows} fields={[...(pain ? [['What went wrong', 'pain_why']] : []), ['Started', 'started_at'], ['Name', 'name'], ['Email', 'email'], ['Phone', 'phone10'], ['Journey', 'key_events'], ['Order value', 'order_value'], ['Channel', 'channel'], ['Campaign', 'campaign'], ['City', 'city'], ['Pincode', 'pincode'], ['Device', 'device'], ['Events', 'events'], ['Seconds', 'duration_s'], ['IP', 'ip'], ['Session id', 'session_id']]} />}>
+              right={<ExportBtn name="sessions" rows={rows} fields={[...(pain ? [['What went wrong', 'pain_why']] : []), ['Started', 'started_at'], ['Name', 'name'], ['Email', 'email'], ['Phone', 'phone10'], ['Journey', 'key_events'], ['Order value', 'order_value'], ['Channel', 'channel'], ['Campaign', 'campaign_name'], ['Ad set', 'adset_name'], ['Ad', 'ad_name'], ['Campaign tag', 'campaign'], ['City', 'city'], ['Pincode', 'pincode'], ['Device', 'device'], ['Events', 'events'], ['Seconds', 'duration_s'], ['IP', 'ip'], ['Session id', 'session_id']]} />}>
               <BulkExclude rows={chosen} noun="sessions" onClear={() => setSel(new Set())} fields={[
                 { label: 'browser', kind: 'visitor_id', get: (r) => r.visitor_key }, { label: 'user account', kind: 'user_id', get: (r) => r.user_id },
                 { label: 'phone number', kind: 'phone', get: (r) => r.phone10 }, { label: 'IP address', kind: 'ip', get: (r) => r.ip }, { label: 'session', kind: 'session_id', get: (r) => r.session_id },
@@ -254,13 +259,15 @@ export default function Sessions() {
                   { label: 'Stage', cls: 'nw', sortBy: 'stage', render: (r) => <span title={STAGE[r.stage]}><Badge tone={STAGE_TONE[r.stage]}>{STAGE_SHORT[r.stage]}</Badge></span> },
                   { label: 'Order value', num: true, sortBy: 'order_value', render: (r) => <OrderValue r={r} /> },
                   { label: 'Channel', cls: 'nw', sortBy: 'channel', render: (r) => <span title={`${r.source} / ${r.medium} / ${r.campaign}`}>{r.channel}</span> },
-                  { label: 'Ad', cls: 'nw', render: (r) => (r.ad_id ? <span title={r.ad_id}><span className="trunc" style={{ display: 'inline-block', maxWidth: 150, verticalAlign: 'bottom' }}>{r.ad_name || r.ad_id}</span>{r.ad_match === 'name' || r.ad_match === 'probable' ? <> <Badge tone={r.ad_match === 'probable' ? 'warn' : ''}>{r.ad_match === 'probable' ? 'probable' : 'by name'}</Badge></> : null}{r.roop_opened ? <> <Badge tone="good">Roop</Badge></> : null}</span> : (r.roop_opened ? <Badge tone="good">Roop</Badge> : <span className="muted">–</span>)) },
+                  { label: 'Campaign', key: 'campaign_name', cls: 'nw', sortBy: 'campaign', render: (r) => <AdName name={r.campaign_name} id={r.campaign} /> },
+                  { label: 'Ad set', key: 'adset_name', cls: 'nw', sortBy: 'adset_name', render: (r) => <AdName name={r.adset_name} id={r.adset_id} /> },
+                  { label: 'Ad', cls: 'nw', sortBy: 'ad_name', render: (r) => (r.ad_id ? <span><AdName name={r.ad_name || r.ad_id} id={r.ad_id} />{r.ad_match === 'name' || r.ad_match === 'probable' ? <> <Badge tone={r.ad_match === 'probable' ? 'warn' : ''}>{r.ad_match === 'probable' ? 'probable' : 'by name'}</Badge></> : null}{r.roop_opened ? <> <Badge tone="good">Roop</Badge></> : null}</span> : (r.roop_opened ? <Badge tone="good">Roop</Badge> : <span className="muted">–</span>)) },
                   { label: 'Place · device', cls: 'nw', sortBy: 'city', render: (r) => `${r.city || r.region || '–'} · ${r.is_app ? 'App' : r.device || '–'}` },
                   { label: 'Pincode', cls: 'mono nw', sortBy: 'pincode', render: (r) => r.pincode || <span className="muted">–</span> },
                   { label: 'Events', num: true, sortBy: 'events', render: (r) => r.events }, { label: 'Time', num: true, sortBy: 'duration_s', render: (r) => dur(r.duration_s) },
                   { label: 'Phone', hidden: true, cls: 'mono nw', render: (r) => r.phone10 || <span className="muted">–</span> },
                   { label: 'Source / medium', hidden: true, cls: 'nw', render: (r) => `${r.source || '–'} / ${r.medium || '–'}` },
-                  { label: 'Campaign', hidden: true, render: (r) => <span className="trunc" style={{ display: 'block', maxWidth: 200 }} title={r.campaign}>{r.campaign && r.campaign !== '(not set)' ? r.campaign : '–'}</span> },
+                  { label: 'Campaign tag', hidden: true, render: (r) => <span className="trunc" style={{ display: 'block', maxWidth: 200 }} title={r.campaign}>{r.campaign && r.campaign !== '(not set)' ? r.campaign : '–'}</span> },
                   { label: 'Ad id', hidden: true, cls: 'mono nw', render: (r) => r.ad_id || <span className="muted">–</span> },
                   { label: 'Ad set id', hidden: true, cls: 'mono nw', render: (r) => r.adset_id || <span className="muted">–</span> },
                   { label: 'Landing page', hidden: true, render: (r) => <span className="mono trunc" style={{ display: 'block', maxWidth: 220 }} title={r.landing_path}>{r.landing_path || '–'}</span> },

@@ -125,11 +125,17 @@ ad types come from the creative (`mi/meta_map.py`). Both axes have a Log / Linea
 
 ## Real Time (Overview → Real Time)
 
-Today's visits as they happen, grouped by session. Unlike every other page it does **not** read the local copy: `mi/realtime.py` asks Supabase `event_log`
-directly (the same read-only, GET-only client), keeps today's events in memory and, every 10 seconds, pulls only the new ones. The first load of the day
-takes about 15 seconds; later updates about 1 second. The day is the IST calendar day, the date picker does not apply, and internal / test / bot traffic is
-hidden by default (tick **Show internal / test traffic** to see it). A session is **live** when its last event is under 5 minutes old. Repeats of the same action
-within 2 seconds count once. Phone / email / channel exclusion rules need the stitched identity, so they only apply on the other pages after a Refresh.
+Today's visits as they happen, grouped by session, or one earlier day chosen with the date box at the top. Unlike every other page it does **not** read the
+local copy: `mi/realtime.py` asks Supabase `event_log` directly (the same read-only, GET-only client), keeps today's events in memory and, every 10 seconds,
+pulls only the new ones. The first load of the day takes about 15 seconds; later updates about 1 second. An earlier day takes 10-30 seconds the first time and
+is then kept in memory (the last 6 days asked for). The day is the IST calendar day, the date picker of the other pages does not apply, and internal / test /
+bot traffic is hidden by default (tick **Show internal / test traffic** to see it). A session is **live** when its last event is under 5 minutes old. Repeats of the same action
+within 2 seconds count once. Phone / email / channel exclusion rules need the stitched identity, so they only apply on the other pages after a Refresh (a past day can therefore differ
+by a few sessions from the Sessions page).
+
+**Sessions over time** counts the sessions started per hour or per minute from 12 am; drag the handles under the per-minute graph to zoom. **Compare with** draws
+up to 3 other dates over the day on screen, with each date's total and, when today is among them, its total by the current time. The session filters, the
+chips and the search box apply to every date.
 
 ## From a pain point to the visits
 

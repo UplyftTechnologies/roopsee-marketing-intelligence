@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { api, dur, num, pct, tod, usePersisted } from '../api'
 import { Badge, Card, Chips, ExportBtn, Kpi, Search, Skeleton, Table } from '../ui'
 import { SessionEventsTable } from '../components/profile'
 import FlagRow from '../components/FlagRow'
-import SessionsOverTime from '../components/SessionsOverTime'
+import SessionsOverTime, { MAX_COMPARE } from '../components/SessionsOverTime'
+import { DayInput, addDays, dayName, istDay, minuteOfDay } from '../components/days'
 
 const INTERVALS = [[5, '5 seconds'], [10, '10 seconds'], [30, '30 seconds'], [60, '1 minute'], [300, '5 minutes']]  // 10 seconds is the default
 const every = (s) => (s < 60 ? `${s}s` : `${s / 60}m`)
@@ -31,15 +32,70 @@ const Steps = ({ n }) => (
 /** A campaign / ad set / ad name, shortened with the full text on hover; a dash when the visit had none. */
 const Name = ({ v }) => (v ? <span className="trunc" style={{ display: 'inline-block', maxWidth: 190 }} title={v}>{v}</span> : <span className="muted">–</span>)
 
+const ACTION_KEYS = [['product_view', 'Viewed a product'], ['cart', 'Added to cart'], ['checkout', 'Reached checkout'], ['pay', 'Started payment'], ['ordered', 'Ordered'], ['login', 'Known user'], ['login_now', 'Logged in this session'], ['quiz', 'Finished the quiz'], ['search', 'Searched'], ['roop', 'Opened Roop'], ['roop_asked', 'Asked Roop a question'], ['address', 'Saved an address'], ['location', 'Chose pincode / location']]
+const DETAIL_FIELDS = [['channel', 'Channel'], ['event', 'Had event'], ['campaign', 'Campaign'], ['adset', 'Ad set'], ['ad', 'Ad'], ['ad_match', 'Ad link'], ['landing', 'Landed on product'], ['pincode', 'Pincode'], ['region', 'Browsing region'], ['city', 'Browsing city'], ['delivery_state', 'Delivery state'], ['delivery_city', 'Delivery city']]
+
+const flagMatch = (r, key, state) => {
+  if (!state || state === 'any') return true
+  const has = key === 'location' ? Boolean(r.pincode) : Boolean(r[key])
+  return state === 'did' ? has : !has
+}
+const detailMatch = (r, key, value) => {
+  if (!value?.trim()) return true
+  const v = value.trim().toLowerCase()
+  const actual = ({ channel: r.channel, event: r.last_event, campaign: r.campaign_id || r.campaign, adset: r.adset_id || r.adset, ad: r.ad_id || r.ad, ad_match: r.ad_match, landing: r.landing, pincode: r.pincode, region: r.region, city: r.city, delivery_state: r.delivery_state, delivery_city: r.delivery_city })[key]
+  return key === 'event' || key === 'landing' ? String(actual || '').toLowerCase().includes(v) : String(actual || '').toLowerCase() === v
+}
+/** The session filters, the chip and the search box. The chip values are row fields: live, cart, checkout … */
+const passesFilters = (r, { flags, details }) => ACTION_KEYS.every(([key]) => flagMatch(r, key, flags[key])) && DETAIL_FIELDS.every(([key]) => detailMatch(r, key, details[key]))
+const passesView = (r, only, q) => (only === 'all' || Boolean(r[only]))
+  && (!q || [r.who, r.entry, r.current, r.place, r.source, r.campaign, r.adset, r.ad, r.device, r.session_id, r.last_event].some((v) => String(v || '').toLowerCase().includes(q)))
+
+/** Sessions started in each minute of the day, of the rows shown. A cut-short list with nothing narrowing it takes the server's full totals. */
+const startsPerMinute = (day, rows) => {
+  if (day.total > day.sessions.length && rows.length === day.sessions.length) return day.per_minute
+  const counts = {}
+  for (const r of rows) { const m = minuteOfDay(r.started_at); counts[m] = (counts[m] || 0) + 1 }
+  return counts
+}
+
+/** The compared dates' sessions: read when first asked for and kept while the page is open. Today is read again every minute. */
+function useOtherDays(dates, today, internal) {
+  const [got, setGot] = useState({})
+  const have = useRef(got)
+  have.current = got
+  const busy = useRef(new Set())
+  const keyOf = useCallback((d) => `${d}|${internal ? 1 : 0}|${d === today ? 'live' : 'done'}`, [internal, today])
+  const read = useCallback(async (d) => {
+    const key = keyOf(d)
+    if (busy.current.has(key)) return
+    busy.current.add(key)
+    setGot((g) => (g[key]?.error ? { ...g, [key]: { data: g[key].data } } : g))
+    try {
+      const data = await api('/realtime', { params: { date: d === today ? undefined : d, include_excluded: internal || undefined } })
+      setGot((g) => ({ ...g, [key]: { data } }))
+    } catch (e) { setGot((g) => ({ ...g, [key]: { data: g[key]?.data, error: e.message } })) } finally { busy.current.delete(key) }
+  }, [keyOf, today, internal])
+  const wanted = dates.join()
+  useEffect(() => { wanted.split(',').filter(Boolean).forEach((d) => { if (d === today || !have.current[keyOf(d)]?.data) read(d) }) }, [wanted, today, keyOf, read])
+  useEffect(() => {
+    if (!wanted.split(',').includes(today)) return undefined
+    const t = setInterval(() => { if (!document.hidden) read(today) }, 60000)
+    return () => clearInterval(t)
+  }, [wanted, today, read])
+  const of = useCallback((d) => got[keyOf(d)] || {}, [got, keyOf])
+  return [of, read]
+}
+
 /** Pop-up with the session's events, the same table as the Sessions page (generic name, technical name, Details, Raw data, groups and search). */
-function SessionPopup({ s, onClose }) {
+function SessionPopup({ s, date, onClose }) {
   const [events, setEvents] = useState(null)
   const [err, setErr] = useState('')
   useEffect(() => {
     let off = false
-    api('/realtime/session', { params: { session_id: s.session_id } }).then((d) => { if (!off) setEvents(d.events) }).catch((e) => { if (!off) setErr(e.message) })
+    api('/realtime/session', { params: { session_id: s.session_id, date: date || undefined } }).then((d) => { if (!off) setEvents(d.events) }).catch((e) => { if (!off) setErr(e.message) })
     return () => { off = true }
-  }, [s.session_id])
+  }, [s.session_id, date])
   useEffect(() => {
     const key = (e) => { if (e.key === 'Escape') onClose() }
     document.addEventListener('keydown', key)
@@ -68,10 +124,12 @@ function SessionPopup({ s, onClose }) {
     </div>, document.body)
 }
 
-/** Real Time: today's sessions, built live from the event log. Refreshes by itself (every 10 seconds unless changed). */
+/** Real Time: one day's sessions, built from the event log. Today refreshes by itself (every 10 seconds unless changed); earlier days can be picked and compared. */
 export default function RealTime() {
   const [live, setLive] = usePersisted('realtime.live', true)
   const [secs, setSecs] = usePersisted('realtime.secs', 10)
+  const [picked, setPicked] = usePersisted('realtime.date', '')  // '' = today
+  const [compare, setCompare] = usePersisted('realtime.compare', [])  // [{date, slot}]: the slot keeps a date's colour when another is removed
   const [showInternal, setShowInternal] = usePersisted('realtime.internal', false)
   const [only, setOnly] = usePersisted('realtime.only', 'all')
   const [search, setSearch] = useState('')
@@ -83,167 +141,203 @@ export default function RealTime() {
   const [err, setErr] = useState('')
   const [loading, setLoading] = useState(false)
   const [now, setNow] = useState(Date.now())
-  const busy = useRef(false)
   const gotAt = useRef(Date.now())
 
+  const today = istDay(now)
+  const date = picked && picked < today ? picked : ''  // an earlier day; '' = today, live
+  const shownDay = date || today
+  const request = `${date}|${showInternal}`
+  const wanted = useRef(request)  // an answer for a date no longer on screen is dropped
+  wanted.current = request
+  const busy = useRef(new Set())
+
   const load = useCallback(async (force = false) => {
-    if (busy.current) return
-    busy.current = true
+    if (busy.current.has(request)) return
+    busy.current.add(request)
     setLoading(true)
     try {
-      const d = await api('/realtime', { params: { include_excluded: showInternal || undefined, refresh_now: force || undefined } })
+      const d = await api('/realtime', { params: { date: date || undefined, include_excluded: showInternal || undefined, refresh_now: force || undefined } })
+      if (wanted.current !== request) return
       gotAt.current = Date.now()
-      setData(d)
+      setData({ ...d, forDate: date })
       setErr('')
-    } catch (e) { setErr(e.message) } finally { busy.current = false; setLoading(false) }
-  }, [showInternal])
+    } catch (e) { if (wanted.current === request) setErr(e.message) } finally { busy.current.delete(request); if (wanted.current === request) setLoading(false) }
+  }, [request, date, showInternal])
 
-  useEffect(() => { load() }, [load])
-  useEffect(() => {  // poll while live and the browser tab is visible
-    if (!live) return undefined
+  useEffect(() => { setErr(''); load() }, [load])
+  useEffect(() => {  // poll while today is on screen, live and the browser tab is visible
+    if (!live || date) return undefined
     const t = setInterval(() => { if (!document.hidden) load() }, secs * 1000)
     const vis = () => { if (!document.hidden) load() }
     document.addEventListener('visibilitychange', vis)
     return () => { clearInterval(t); document.removeEventListener('visibilitychange', vis) }
-  }, [live, load, secs])
+  }, [live, date, load, secs])
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t) }, [])
 
-  if (!data) return err ? <div className="banner err" role="alert">Could not load live events. {err} <button type="button" className="btn small" onClick={() => load(true)}>Try again</button></div> : <Skeleton />
-  const k = data.kpis
+  const shown = data?.forDate === date ? data : null  // what was last received, when it is for the date on screen
   const q = search.trim().toLowerCase()
+  const view = date && only === 'live' ? 'all' : only  // nothing is live on an earlier day
+  const filteredSessions = useMemo(() => (shown ? shown.sessions.filter((r) => passesFilters(r, { flags, details })) : []), [shown, flags, details])
+  const rows = useMemo(() => filteredSessions.filter((r) => passesView(r, view, q)), [filteredSessions, view, q])
+
+  const compared = compare.filter((c) => c.date !== shownDay && c.date <= today).slice(0, MAX_COMPARE)
+  const comparedKey = compared.map((c) => `${c.date}:${c.slot}`).join()
+  const [otherDay, retryDay] = useOtherDays(compared.map((c) => c.date), today, showInternal)
+  const series = useMemo(() => {
+    if (!shown) return null
+    const nowMinute = minuteOfDay(shown.server_now)
+    return [{ date: shownDay, color: 'var(--series-1)', counts: startsPerMinute(shown, rows), last: date ? 24 * 60 - 1 : nowMinute },
+      ...compared.map((c) => {
+        const { data: d, error } = otherDay(c.date)
+        const last = c.date === today ? (d ? minuteOfDay(d.server_now) : minuteOfDay(Date.now())) : 24 * 60 - 1
+        const kept = d?.sessions.filter((r) => passesFilters(r, { flags, details }) && passesView(r, only === 'live' ? 'all' : only, q))
+        return { date: c.date, color: `var(--rt-${c.slot})`, counts: d ? startsPerMinute(d, kept) : null, last, error }
+      })]
+  }, [shown, rows, comparedKey, otherDay, shownDay, today, date, flags, details, only, q]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const addCompare = useCallback((d) => setCompare((old) => {
+    const kept = old.filter((c) => c.date !== shownDay)
+    if (d === shownDay || kept.some((c) => c.date === d) || kept.length >= MAX_COMPARE) return old
+    const slot = [2, 3, 4].find((n) => !kept.some((c) => c.slot === n))
+    return [...kept, { date: d, slot }]
+  }), [shownDay, setCompare])
+  const removeCompare = useCallback((d) => setCompare((old) => old.filter((c) => c.date !== d)), [setCompare])
+  const pickDay = (d) => { setOpen(null); setPicked(d >= today ? '' : d) }
+
+  const k = shown?.kpis
   const setFlag = (key, state) => setFlags((old) => ({ ...old, [key]: state }))
   const setDetail = (key) => (e) => setDetails((old) => ({ ...old, [key]: e.target.value }))
-  const actionKeys = [['product_view', 'Viewed a product'], ['cart', 'Added to cart'], ['checkout', 'Reached checkout'], ['pay', 'Started payment'], ['ordered', 'Ordered'], ['login', 'Known user'], ['login_now', 'Logged in this session'], ['quiz', 'Finished the quiz'], ['search', 'Searched'], ['roop', 'Opened Roop'], ['roop_asked', 'Asked Roop a question'], ['address', 'Saved an address'], ['location', 'Chose pincode / location']]
-  const detailFields = [['channel', 'Channel'], ['event', 'Had event'], ['campaign', 'Campaign'], ['adset', 'Ad set'], ['ad', 'Ad'], ['ad_match', 'Ad link'], ['landing', 'Landed on product'], ['pincode', 'Pincode'], ['region', 'Browsing region'], ['city', 'Browsing city'], ['delivery_state', 'Delivery state'], ['delivery_city', 'Delivery city']]
-  const flagMatch = (r, key) => {
-    const state = flags[key] || 'any'
-    if (state === 'any') return true
-    const has = key === 'location' ? Boolean(r.pincode) : Boolean(r[key])
-    return state === 'did' ? has : !has
+  const choices = (key) => {
+    const found = new Map((shown?.sessions || []).map((r) => {
+      const pair = ({ channel: [r.channel, r.channel], campaign: [r.campaign_id || r.campaign, r.campaign || r.campaign_id], adset: [r.adset_id || r.adset, r.adset || r.adset_id], ad: [r.ad_id || r.ad, r.ad || r.ad_id], pincode: [r.pincode, r.pincode], region: [r.region, r.region], city: [r.city, r.city], delivery_state: [r.delivery_state, r.delivery_state], delivery_city: [r.delivery_city, r.delivery_city] })[key]
+      return pair?.[0] ? [pair[0], pair[1]] : null
+    }).filter(Boolean))
+    if (details[key] && !found.has(details[key])) found.set(details[key], details[key])  // chosen on another date: keep it visible
+    return [...found.entries()].sort((a, b) => String(a[1]).localeCompare(String(b[1])))
   }
-  const detailMatch = (r, key, value) => {
-    if (!value?.trim()) return true
-    const v = value.trim().toLowerCase()
-    const actual = ({ channel: r.channel, event: r.last_event, campaign: r.campaign_id || r.campaign, adset: r.adset_id || r.adset, ad: r.ad_id || r.ad, ad_match: r.ad_match, landing: r.landing, pincode: r.pincode, region: r.region, city: r.city, delivery_state: r.delivery_state, delivery_city: r.delivery_city })[key]
-    return key === 'event' || key === 'landing' ? String(actual || '').toLowerCase().includes(v) : String(actual || '').toLowerCase() === v
-  }
-  const age = (r) => r.age_s + Math.max(0, (now - gotAt.current) / 1000)  // seconds since the last event, kept ticking between polls
-  const filteredSessions = data.sessions.filter((r) => actionKeys.every(([key]) => flagMatch(r, key)) && detailFields.every(([key]) => detailMatch(r, key, details[key])))
-  const choices = (key) => [...new Map(data.sessions.map((r) => {
-    const pair = ({ channel: [r.channel, r.channel], campaign: [r.campaign_id || r.campaign, r.campaign || r.campaign_id], adset: [r.adset_id || r.adset, r.adset || r.adset_id], ad: [r.ad_id || r.ad, r.ad || r.ad_id], pincode: [r.pincode, r.pincode], region: [r.region, r.region], city: [r.city, r.city], delivery_state: [r.delivery_state, r.delivery_state], delivery_city: [r.delivery_city, r.delivery_city] })[key]
-    return pair?.[0] ? [pair[0], pair[1]] : null
-  }).filter(Boolean)).entries()].sort((a, b) => String(a[1]).localeCompare(String(b[1])))
-  const counts = {
-    live: filteredSessions.filter((r) => r.live).length,
-    product_view: filteredSessions.filter((r) => r.product_view).length,
-    cart: filteredSessions.filter((r) => r.cart).length,
-    checkout: filteredSessions.filter((r) => r.checkout).length,
-    ordered: filteredSessions.filter((r) => r.ordered).length,
-  }
+  const count = (key) => filteredSessions.filter((r) => r[key]).length
   const filterOptions = [
     { value: 'all', label: `All (${num(filteredSessions.length)})` },
-    { value: 'live', label: `Live (${num(counts.live)})` },
-    { value: 'product_view', label: `Product viewed (${num(counts.product_view)})` },
-    { value: 'cart', label: `Added to cart (${num(counts.cart)})` },
-    { value: 'checkout', label: `Checkout (${num(counts.checkout)})` },
-    { value: 'ordered', label: `Ordered (${num(counts.ordered)})` },
+    ...(date ? [] : [{ value: 'live', label: `Live (${num(count('live'))})` }]),
+    { value: 'product_view', label: `Product viewed (${num(count('product_view'))})` },
+    { value: 'cart', label: `Added to cart (${num(count('cart'))})` },
+    { value: 'checkout', label: `Checkout (${num(count('checkout'))})` },
+    { value: 'ordered', label: `Ordered (${num(count('ordered'))})` },
   ]
-  const rows = filteredSessions.filter((r) => (only === 'all' || (only === 'live' && r.live) || (only === 'product_view' && r.product_view) || (only === 'cart' && r.cart) || (only === 'checkout' && r.checkout) || (only === 'ordered' && r.ordered))
-    && (!q || [r.who, r.entry, r.current, r.place, r.source, r.campaign, r.adset, r.ad, r.device, r.session_id, r.last_event].some((v) => String(v || '').toLowerCase().includes(q))))
-  const narrowed = rows.length < data.sessions.length  // by the session filters, the chips or the search
-  const cut = data.total > data.sessions.length
-  const stale = data.as_of ? (now - new Date(data.as_of).getTime()) / 1000 : null
+  const age = (r) => r.age_s + Math.max(0, (now - gotAt.current) / 1000)  // seconds since the last event, kept ticking between polls
+  const narrowed = shown && rows.length < shown.sessions.length  // by the session filters, the chips or the search
+  const stale = !date && shown?.as_of ? (now - new Date(shown.as_of).getTime()) / 1000 : null
+  const note = [narrowed && `only the ${num(rows.length)} sessions shown below`, compared.length && narrowed && 'your filters apply to every date',
+    compared.length && view === 'live' && 'except “Live”, on other dates'].filter(Boolean).join(' · ')
 
   return (
     <>
       <div className="lv-top">
-        <button type="button" className={`lv-pill${live ? ' on' : ''}`} aria-pressed={live} onClick={() => setLive(!live)} title={live ? 'Pause automatic updates' : 'Resume automatic updates'}>
-          <span className={`lv-dot${live ? ' pulse' : ' off'}`} />{live ? 'Live' : 'Paused'}
-        </button>
-        <span className="muted" style={{ fontSize: 13 }} role="status">{loading ? 'Updating…' : `Updated ${ago(Math.max(0, (now - gotAt.current) / 1000))}`} · Today, India time</span>
+        {!date && (
+          <button type="button" className={`lv-pill${live ? ' on' : ''}`} aria-pressed={live} onClick={() => setLive(!live)} title={live ? 'Pause automatic updates' : 'Resume automatic updates'}>
+            <span className={`lv-dot${live ? ' pulse' : ' off'}`} />{live ? 'Live' : 'Paused'}
+          </button>
+        )}
+        <span className="rt-date">
+          <button type="button" className="btn small" onClick={() => pickDay(addDays(shownDay, -1))} aria-label="Previous day" title="Previous day">‹</button>
+          <DayInput value={shownDay} max={today} onPick={pickDay} label="Date to show" />
+          <button type="button" className="btn small" onClick={() => pickDay(addDays(shownDay, 1))} disabled={!date} aria-label="Next day" title="Next day">›</button>
+          {date && <button type="button" className="btn small" onClick={() => pickDay(today)}>Today</button>}
+        </span>
+        <span className="muted" style={{ fontSize: 13 }} role="status">
+          {date ? `${dayName(date, today)} · India time` : `${loading ? 'Updating…' : `Updated ${ago(Math.max(0, (now - gotAt.current) / 1000))}`} · Today, India time`}
+        </span>
         <span className="lv-spacer" />
-        <label className="muted lv-ctl">Refresh every
-          <select value={secs} onChange={(e) => setSecs(Number(e.target.value))} aria-label="Refresh interval">
-            {INTERVALS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-          </select>
-        </label>
-        <button type="button" className="btn small" onClick={() => load(true)} disabled={loading}>Update now</button>
+        {!date && (
+          <>
+            <label className="muted lv-ctl">Refresh every
+              <select value={secs} onChange={(e) => setSecs(Number(e.target.value))} aria-label="Refresh interval">
+                {INTERVALS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              </select>
+            </label>
+            <button type="button" className="btn small" onClick={() => load(true)} disabled={loading}>Update now</button>
+          </>
+        )}
       </div>
-      <div className="chip-row">
-        <button type="button" className={`btn ${panel ? 'primary' : ''}`} aria-expanded={panel} onClick={() => setPanel(!panel)}>Session filters {panel ? '▴' : '▾'}</button>
-        {(Object.values(flags).some((v) => v !== 'any') || Object.values(details).some(Boolean)) && <button type="button" className="btn" onClick={() => { setFlags({}); setDetails({}) }}>Clear session filters</button>}
-      </div>
-      {panel && <Card title="Filter sessions" sub="Choose Did or Did not for actions, then narrow by source, ad, page, or place. Filters apply to today’s live sessions.">
-        <div className="filter-grid">
-          <div className="filter-group"><div className="filter-title">Shopping</div>{actionKeys.slice(0, 5).map(([key, label]) => <FlagRow key={key} label={label} state={flags[key] || 'any'} onChange={(v) => setFlag(key, v)} />)}</div>
-          <div className="filter-group"><div className="filter-title">Account & engagement</div>{actionKeys.slice(5, 10).map(([key, label]) => <FlagRow key={key} label={label} state={flags[key] || 'any'} onChange={(v) => setFlag(key, v)} />)}</div>
-          <div className="filter-group"><div className="filter-title">Assistant & delivery</div>{actionKeys.slice(10).map(([key, label]) => <FlagRow key={key} label={label} state={flags[key] || 'any'} onChange={(v) => setFlag(key, v)} />)}</div>
-          <div className="filter-group" style={{ gridColumn: '1 / -1' }}>
-            <div className="filter-title">Source & place</div>
-            <div className="lv-filter-details">
-              {detailFields.map(([key, label]) => (
-                <label key={key} className="flag-row">
-                  <span className="flag-name">{label}</span>
-                  {['event', 'landing'].includes(key) ? (
-                    <input className="field" value={details[key] || ''} onChange={setDetail(key)} aria-label={label} placeholder={`Filter ${label.toLowerCase()}`} />
-                  ) : (
-                    <select className="field" value={details[key] || ''} onChange={setDetail(key)} aria-label={label}>
-                      <option value="">{key === 'ad_match' ? 'Any' : `All ${label.toLowerCase()}s`}</option>
-                      {(key === 'ad_match' ? [['id', 'Exact ad id'], ['name', 'Matched by name'], ['probable', 'Probable'], ['unmatched', 'No ad matches'], ['none', 'No ad in the link']] : choices(key)).map(([v, text]) => <option key={v} value={v}>{text}</option>)}
-                    </select>
-                  )}
-                </label>
-              ))}
-            </div>
+      {!shown ? (err ? <div className="banner err" role="alert">Could not load {date ? dayName(date, today) : 'live events'}. {err} <button type="button" className="btn small" onClick={() => load(true)}>Try again</button></div>
+        : <>{date && <p className="muted" role="status">Reading {dayName(date, today)}… the first time can take up to half a minute.</p>}<Skeleton /></>) : (
+        <>
+          <div className="chip-row">
+            <button type="button" className={`btn ${panel ? 'primary' : ''}`} aria-expanded={panel} onClick={() => setPanel(!panel)}>Session filters {panel ? '▴' : '▾'}</button>
+            {(Object.values(flags).some((v) => v !== 'any') || Object.values(details).some(Boolean)) && <button type="button" className="btn" onClick={() => { setFlags({}); setDetails({}) }}>Clear session filters</button>}
           </div>
-        </div>
-      </Card>}
-      {(data.feed_error || err || (stale != null && stale > Math.max(60, secs * 3) && live)) && (
-        <div className="banner err" role="alert">The live feed is behind{data.feed_error ? `: ${data.feed_error}` : err ? `: ${err}` : ''}. Showing what was last received{stale != null ? ` (${ago(stale)})` : ''}.</div>
+          {panel && <Card title="Filter sessions" sub="Choose Did or Did not for actions, then narrow by source, ad, page, or place. Filters apply to the date on screen and to compared dates.">
+            <div className="filter-grid">
+              <div className="filter-group"><div className="filter-title">Shopping</div>{ACTION_KEYS.slice(0, 5).map(([key, label]) => <FlagRow key={key} label={label} state={flags[key] || 'any'} onChange={(v) => setFlag(key, v)} />)}</div>
+              <div className="filter-group"><div className="filter-title">Account & engagement</div>{ACTION_KEYS.slice(5, 10).map(([key, label]) => <FlagRow key={key} label={label} state={flags[key] || 'any'} onChange={(v) => setFlag(key, v)} />)}</div>
+              <div className="filter-group"><div className="filter-title">Assistant & delivery</div>{ACTION_KEYS.slice(10).map(([key, label]) => <FlagRow key={key} label={label} state={flags[key] || 'any'} onChange={(v) => setFlag(key, v)} />)}</div>
+              <div className="filter-group" style={{ gridColumn: '1 / -1' }}>
+                <div className="filter-title">Source & place</div>
+                <div className="lv-filter-details">
+                  {DETAIL_FIELDS.map(([key, label]) => (
+                    <label key={key} className="flag-row">
+                      <span className="flag-name">{label}</span>
+                      {['event', 'landing'].includes(key) ? (
+                        <input className="field" value={details[key] || ''} onChange={setDetail(key)} aria-label={label} placeholder={`Filter ${label.toLowerCase()}`} />
+                      ) : (
+                        <select className="field" value={details[key] || ''} onChange={setDetail(key)} aria-label={label}>
+                          <option value="">{key === 'ad_match' ? 'Any' : `All ${label.toLowerCase()}s`}</option>
+                          {(key === 'ad_match' ? [['id', 'Exact ad id'], ['name', 'Matched by name'], ['probable', 'Probable'], ['unmatched', 'No ad matches'], ['none', 'No ad in the link']] : choices(key)).map(([v, text]) => <option key={v} value={v}>{text}</option>)}
+                        </select>
+                      )}
+                    </label>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </Card>}
+          {(shown.feed_error || err || (stale != null && stale > Math.max(60, secs * 3) && live)) && (
+            <div className="banner err" role="alert">{date ? 'Could not read this day again' : 'The live feed is behind'}{shown.feed_error ? `: ${shown.feed_error}` : err ? `: ${err}` : ''}. Showing what was last received{stale != null ? ` (${ago(stale)})` : ''}.</div>
+          )}
+
+          <div className="kpis">
+            {!date && <Kpi label="Live now" value={num(k.live)} note={`active in the last ${Math.round(shown.live_window_s / 60)} min`} onClick={() => setOnly('live')} hint="Show live sessions" />}
+            <Kpi label={date ? 'Sessions' : 'Sessions today'} value={num(k.sessions)} note={`${num(k.people)} people`} onClick={() => setOnly('all')} hint="Show all sessions" />
+            <Kpi label="Added to cart" value={num(k.carts)} note={`${pct(k.sessions ? k.carts / k.sessions : 0, 1)} of sessions`} onClick={() => setOnly('cart')} hint="Show sessions that added to cart" />
+            <Kpi label="Reached checkout" value={num(k.checkouts)} note={`${pct(k.sessions ? k.checkouts / k.sessions : 0, 1)} of sessions`} onClick={() => setOnly('checkout')} hint="Show sessions that reached checkout" />
+            <Kpi label="Orders placed" value={num(k.orders)} note={`${pct(k.sessions ? k.orders / k.sessions : 0, 2)} of sessions`} onClick={() => setOnly('ordered')} hint="Show sessions that ordered" />
+          </div>
+
+          <SessionsOverTime key={shownDay} series={series} today={today} onAdd={addCompare} onRemove={removeCompare} onRetry={retryDay} note={note} />
+
+          <Card title={date ? `Sessions on ${dayName(date, today)}` : "Today's sessions"} sub={`Click a row to see its events.${shown.total > shown.sessions.length ? ` Showing the latest ${shown.sessions.length} of ${num(shown.total)}.` : ''}`}
+            right={<ExportBtn rows={rows} name={`realtime-sessions-for-${shownDay}`} />}>
+            <div className="chip-row">
+              <Search value={search} onChange={setSearch} placeholder="Search name, page, place, source, campaign, ad set, ad or session id…" />
+              <label className="muted lv-ctl" title="Staff, test, developer and bot traffic is hidden by default, like on the other pages">
+                <input type="checkbox" checked={showInternal} onChange={(e) => setShowInternal(e.target.checked)} /> Include internal / test
+              </label>
+              <Chips value={view} onChange={setOnly} options={filterOptions} />
+            </div>
+            <Table id="realtime.sessions.v3" resetKey={`${shownDay}|${view}|${q}`} rows={rows} rowId={(r) => r.session_id} onRow={(r) => setOpen(r.session_id)}
+              rowClass={(r) => `${r.is_excluded ? 'excluded' : ''} ${r.live ? 'lv-live' : ''}`} empty={view === 'all' && !q ? (date ? 'No sessions on this day.' : 'No sessions yet today.') : 'No sessions match. Try another filter or clear the search.'}
+              cols={[
+                { label: 'Last activity', cls: 'nw', sortBy: 'last_at', render: (r) => <>{date ? tod(r.last_at) : <><span className={`lv-dot${r.live ? ' pulse' : ' off'}`} title={r.live ? 'Live' : 'Not active right now'} /> <span title={tod(r.last_at)}>{ago(age(r))}</span></>}{r.is_excluded && <> <Badge tone="bad">internal</Badge></>}</> },
+                { label: 'Who', cls: 'nw', sortBy: 'who', render: (r) => (r.known ? <b>{r.who}</b> : <span className="muted">{r.who}</span>) },
+                { label: 'On page', render: (r) => <span className="trunc" style={{ display: 'inline-block', maxWidth: 220 }} title={pretty(r.current)}>{pageName(r.current)}</span> },
+                { label: 'Progress', cls: 'nw', sortBy: 'stage', render: (r) => <Steps n={r.stage} /> },
+                { label: 'Place', render: (r) => (r.place ? <span className="trunc" style={{ display: 'inline-block', maxWidth: 160 }} title={r.place}>{r.place}</span> : <span className="muted">–</span>) },
+                { label: 'Device', cls: 'nw', sortBy: 'device', render: (r) => r.device },
+                { label: 'Source', cls: 'nw', sortBy: 'source', render: (r) => r.source },
+                { label: 'Campaign', cls: 'nw', sortBy: 'campaign', render: (r) => <Name v={r.campaign} /> },
+                { label: 'Ad set', cls: 'nw', sortBy: 'adset', render: (r) => <Name v={r.adset} /> },
+                { label: 'Ad', cls: 'nw', sortBy: 'ad', render: (r) => <Name v={r.ad} /> },
+                { label: 'Events', num: true, sortBy: 'events', render: (r) => r.events },
+                { label: 'Time on site', hidden: true, num: true, sortBy: 'duration_s', render: (r) => dur(r.duration_s) },
+                { label: 'Started', hidden: true, cls: 'nw', sortBy: 'started_at', render: (r) => tod(r.started_at) },
+                { label: 'Last event', hidden: true, cls: 'mono', render: (r) => <span className="muted">{r.last_event}</span> },
+                { label: 'Entry page', hidden: true, render: (r) => pageName(r.entry) },
+                { label: 'Session id', hidden: true, cls: 'mono nw', render: (r) => r.session_id },
+              ]} />
+          </Card>
+          {open && shown.sessions.find((r) => r.session_id === open) && <SessionPopup s={shown.sessions.find((r) => r.session_id === open)} date={date} onClose={() => setOpen(null)} />}
+        </>
       )}
-
-      <div className="kpis">
-        <Kpi label="Live now" value={num(k.live)} note={`active in the last ${Math.round(data.live_window_s / 60)} min`} onClick={() => setOnly('live')} hint="Show live sessions" />
-        <Kpi label="Sessions today" value={num(k.sessions)} note={`${num(k.people)} people`} onClick={() => setOnly('all')} hint="Show all sessions" />
-        <Kpi label="Added to cart" value={num(k.carts)} note={`${pct(k.sessions ? k.carts / k.sessions : 0, 1)} of sessions`} onClick={() => setOnly('cart')} hint="Show sessions that added to cart" />
-        <Kpi label="Reached checkout" value={num(k.checkouts)} note={`${pct(k.sessions ? k.checkouts / k.sessions : 0, 1)} of sessions`} onClick={() => setOnly('checkout')} hint="Show sessions that reached checkout" />
-        <Kpi label="Orders placed" value={num(k.orders)} note={`${pct(k.sessions ? k.orders / k.sessions : 0, 2)} of sessions`} onClick={() => setOnly('ordered')} hint="Show sessions that ordered" />
-      </div>
-
-      <SessionsOverTime rows={rows} totals={cut && !narrowed ? data.per_minute : null} now={data.server_now}
-        note={narrowed ? `only the ${num(rows.length)} sessions shown below` : ''} />
-
-      <Card title="Today's sessions" sub={`Click a row to see its events.${data.total > data.sessions.length ? ` Showing the latest ${data.sessions.length} of ${num(data.total)}.` : ''}`}
-        right={<ExportBtn rows={rows} name="realtime-sessions" />}>
-        <div className="chip-row">
-          <Search value={search} onChange={setSearch} placeholder="Search name, page, place, source, campaign, ad set, ad or session id…" />
-          <label className="muted lv-ctl" title="Staff, test, developer and bot traffic is hidden by default, like on the other pages">
-            <input type="checkbox" checked={showInternal} onChange={(e) => setShowInternal(e.target.checked)} /> Include internal / test
-          </label>
-          <Chips value={only} onChange={setOnly} options={filterOptions} />
-        </div>
-        <Table id="realtime.sessions.v3" rows={rows} rowId={(r) => r.session_id} onRow={(r) => setOpen(r.session_id)}
-          rowClass={(r) => `${r.is_excluded ? 'excluded' : ''} ${r.live ? 'lv-live' : ''}`} empty={only === 'all' && !q ? 'No sessions yet today.' : 'No sessions match. Try another filter or clear the search.'}
-          cols={[
-            { label: 'Last activity', cls: 'nw', sortBy: 'last_at', render: (r) => <><span className={`lv-dot${r.live ? ' pulse' : ' off'}`} title={r.live ? 'Live' : 'Not active right now'} /> <span title={tod(r.last_at)}>{ago(age(r))}</span>{r.is_excluded && <> <Badge tone="bad">internal</Badge></>}</> },
-            { label: 'Who', cls: 'nw', sortBy: 'who', render: (r) => (r.known ? <b>{r.who}</b> : <span className="muted">{r.who}</span>) },
-            { label: 'On page', render: (r) => <span className="trunc" style={{ display: 'inline-block', maxWidth: 220 }} title={pretty(r.current)}>{pageName(r.current)}</span> },
-            { label: 'Progress', cls: 'nw', sortBy: 'stage', render: (r) => <Steps n={r.stage} /> },
-            { label: 'Place', render: (r) => (r.place ? <span className="trunc" style={{ display: 'inline-block', maxWidth: 160 }} title={r.place}>{r.place}</span> : <span className="muted">–</span>) },
-            { label: 'Device', cls: 'nw', sortBy: 'device', render: (r) => r.device },
-            { label: 'Source', cls: 'nw', sortBy: 'source', render: (r) => r.source },
-            { label: 'Campaign', cls: 'nw', sortBy: 'campaign', render: (r) => <Name v={r.campaign} /> },
-            { label: 'Ad set', cls: 'nw', sortBy: 'adset', render: (r) => <Name v={r.adset} /> },
-            { label: 'Ad', cls: 'nw', sortBy: 'ad', render: (r) => <Name v={r.ad} /> },
-            { label: 'Events', num: true, sortBy: 'events', render: (r) => r.events },
-            { label: 'Time on site', hidden: true, num: true, sortBy: 'duration_s', render: (r) => dur(r.duration_s) },
-            { label: 'Started', hidden: true, cls: 'nw', sortBy: 'started_at', render: (r) => tod(r.started_at) },
-            { label: 'Last event', hidden: true, cls: 'mono', render: (r) => <span className="muted">{r.last_event}</span> },
-            { label: 'Entry page', hidden: true, render: (r) => pageName(r.entry) },
-            { label: 'Session id', hidden: true, cls: 'mono nw', render: (r) => r.session_id },
-          ]} />
-      </Card>
-      {open && data.sessions.find((r) => r.session_id === open) && <SessionPopup s={data.sessions.find((r) => r.session_id === open)} onClose={() => setOpen(null)} />}
     </>
   )
 }

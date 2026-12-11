@@ -83,11 +83,15 @@ class Sessions(unittest.TestCase):
                 "camps": {"9": "Winter Sale"}}
         dims["ads_by_name"] = {"serum reel": [dims["ads"]["111"]], "new sales ad": [dims["ads"]["112"], dims["ads"]["113"]]}
         dims["adsets_by_name"] = {"women 25-34": [dims["adsets"]["22"]], "broad": [dims["adsets"]["23"]]}
-        self.assertEqual(realtime.attribution("111", "22", "9", dims), {"campaign": "Winter Sale", "adset": "Women 25-34", "ad": "Serum Reel"})  # Meta ids
+        def names(*args):
+            got = realtime.attribution(*args)
+            return {k: got[k] for k in ("campaign", "adset", "ad")}
+
+        self.assertEqual(names("111", "22", "9", dims), {"campaign": "Winter Sale", "adset": "Women 25-34", "ad": "Serum Reel"})  # Meta ids
         self.assertEqual(realtime.attribution("New Sales Ad", "women 25-34", None, dims)["ad"], "New Sales Ad")  # name shared by two ads: the one in that ad set
         self.assertEqual(realtime.attribution("New Sales Ad", "women 25-34", None, dims)["campaign"], "Winter Sale")
-        self.assertEqual(realtime.attribution("999", "x", "Hand typed", dims), {"campaign": "Hand typed", "adset": "x", "ad": "999"})  # unknown: what the link said
-        self.assertEqual(realtime.attribution(None, None, None, dims), {"campaign": None, "adset": None, "ad": None})
+        self.assertEqual(names("999", "x", "Hand typed", dims), {"campaign": "Hand typed", "adset": "x", "ad": "999"})  # unknown: what the link said
+        self.assertEqual(names(None, None, None, dims), {"campaign": None, "adset": None, "ad": None})
 
     def test_the_visit_uses_the_first_link_that_carries_the_tags(self):
         link = "https://roopsee.com/products?utm_source=ig&utm_campaign=Winter&utm_content=Reel&utm_term=Broad"
@@ -110,6 +114,53 @@ class Sessions(unittest.TestCase):
         self.assertEqual(len(realtime._rt_state["events"]), 2)  # "a" came twice and is stored once
         self.assertLess(calls[1] - today.replace(hour=0, minute=0, second=0, microsecond=0), timedelta(days=1))
         self.assertGreaterEqual(calls[1], calls[0])
+
+
+class EarlierDays(unittest.TestCase):
+    def setUp(self):
+        realtime._past.clear()
+
+    def ask(self, day, rows):
+        calls = []
+
+        def fake(sb, start, end=None):
+            calls.append((start, end))
+            return rows
+        with patch.object(realtime, "_fetch", fake), patch.object(realtime, "ReadOnlySupabase", object), patch.object(realtime, "_rules", return_value=[]):
+            return realtime.realtime(date=day), realtime.realtime(date=day), calls
+
+    def test_a_day_is_read_once_between_its_two_midnights(self):
+        first, again, calls = self.ask("2026-12-09", [row("a", 0), row("b", 70, session="s2")])
+        start = datetime(2026, 12, 9, tzinfo=realtime.IST)
+        self.assertEqual(calls, [(start, start + timedelta(days=1))])
+        self.assertEqual((first["day"], first["today"], first["total"], again["total"]), ("2026-12-09", False, 2, 2))
+        self.assertEqual((first["kpis"]["live"], any(s["live"] for s in first["sessions"])), (0, False))
+
+    def test_only_a_few_days_are_kept(self):
+        for n in range(1, realtime.KEEP_DAYS + 3):
+            self.ask(f"2026-11-{n:02d}", [])
+        self.assertEqual(len(realtime._past), realtime.KEEP_DAYS)
+
+    def test_a_wrong_or_future_date_is_refused(self):
+        for bad in ("yesterday", "2999-01-01"):
+            with self.assertRaises(realtime.HTTPException) as c:
+                realtime.realtime(date=bad)
+            self.assertEqual(c.exception.status_code, 400)
+
+    def test_todays_date_means_the_live_day(self):
+        self.assertIsNone(realtime._parse_day(str(datetime.now(realtime.IST).date())))
+        self.assertIsNone(realtime._parse_day(None))
+
+    def test_one_days_pages_are_bounded_on_both_sides(self):
+        start, end = realtime._bounds(datetime(2026, 12, 9).date())
+        asked = []
+
+        class Fake:
+            def select(self, table, params):
+                asked.append(params["created_at"])
+                return []
+        realtime._fetch(Fake(), start, end)
+        self.assertEqual(asked, [[f"gte.{start.isoformat()}", f"lt.{end.isoformat()}"]])
 
 
 if __name__ == "__main__":

@@ -1,61 +1,126 @@
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { memo, useState } from 'react'
+import { Bar, BarChart, Brush, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { num, usePersisted } from '../api'
 import { Card, Chips, CopyBtn, ExportBtn, axis, rowsToTsv } from '../ui'
+import { DayInput, addDays, clock, dayName, half, hour12 } from './days'
 
-const IST_MS = 5.5 * 3600 * 1000
-const DAY_MS = 24 * 3600 * 1000
-/** Minutes since midnight in India, whatever time zone this computer is in. */
-const minuteOfDay = (t) => Math.floor(((new Date(t).getTime() + IST_MS) % DAY_MS) / 60000)
-const hour12 = (h) => `${h % 12 || 12}`
-const half = (h) => (h < 12 ? 'am' : 'pm')
-const clock = (m) => `${hour12(Math.floor(m / 60))}:${String(m % 60).padStart(2, '0')} ${half(Math.floor(m / 60))}`
+export const MAX_COMPARE = 3
 
-function Tip({ active, payload }) {
+function Tip({ active, payload, series, today }) {
   if (!active || !payload?.length) return null
   const p = payload[0].payload
-  return <div className="tip"><div className="tip-row"><span>{p.time}</span><b>{num(p.sessions)} session{p.sessions === 1 ? '' : 's'}</b></div></div>
+  if (series.length === 1) {
+    const n = p[series[0].date]
+    return <div className="tip"><div className="tip-row"><span>{p.time}</span><b>{num(n)} session{n === 1 ? '' : 's'}</b></div></div>
+  }
+  return (
+    <div className="tip">
+      <div className="tip-row"><b>{p.time}</b></div>
+      {series.filter((s) => p[s.date] !== undefined).map((s) => (
+        <div className="tip-row" key={s.date}><span className="rt-day"><i style={{ background: s.color }} />{dayName(s.date, today)}</span><b>{num(p[s.date])}</b></div>
+      ))}
+    </div>
+  )
 }
 
-/** How many sessions started in each hour of today, or in each of the last 60 minutes.
- *  `rows`: the sessions on screen. `totals` ({minute of day: sessions}): used instead when the list was cut short and nothing narrows it. */
-export default function SessionsOverTime({ rows, totals, now, note }) {
+/** How many sessions started in each hour or minute of a day, from midnight. Other dates can be drawn over it.
+ *  `series`: the day on screen first, then the compared ones: {date, color, counts: {minute of day: sessions} or null while loading, last: its last minute, error}. */
+function SessionsOverTime({ series, today, onAdd, onRemove, onRetry, note }) {
   const [by, setBy] = usePersisted('realtime.graph.by', 'hour')
-  let counts = totals
-  if (!counts) {
-    counts = {}
-    for (const r of rows) { const m = minuteOfDay(r.started_at); counts[m] = (counts[m] || 0) + 1 }
-  }
-  const last = minuteOfDay(now)
+  const [zoom, setZoom] = useState({ from: 0, to: null })  // per minute: the stretch chosen under the graph; `to` null = keep up with the newest minute
+  const main = series[0]
+  const comparing = series.length > 1
+  const ready = series.filter((s) => s.counts)
+  const step = by === 'hour' ? 60 : 1
+  const end = comparing ? 24 * 60 - 1 : main.last  // days are compared on one midnight-to-midnight axis
   const data = []
-  if (by === 'hour') {
-    for (let h = 0; h <= Math.floor(last / 60); h += 1) {
+  for (let m = 0; m <= end; m += step) {
+    const h = Math.floor(m / 60)
+    const row = by === 'hour'
+      ? { label: `${hour12(h)} ${half(h)}`, time: `${hour12(h)} ${half(h)} – ${hour12(h + 1)} ${half(h + 1)}` }
+      : { label: clock(m), time: clock(m) }
+    for (const s of ready) {
+      if (m > s.last) continue  // today's line stops at now
       let n = 0
-      for (let m = h * 60; m < h * 60 + 60; m += 1) n += counts[m] || 0
-      data.push({ label: `${hour12(h)} ${half(h)}`, time: `${hour12(h)} ${half(h)} – ${hour12((h + 1) % 24)} ${half((h + 1) % 24)}`, sessions: n })
+      for (let x = m; x < m + step; x += 1) n += s.counts[x] || 0
+      row[s.date] = n
     }
-  } else {
-    for (let m = Math.max(0, last - 59); m <= last; m += 1) data.push({ label: clock(m), time: clock(m), sessions: counts[m] || 0 })
+    data.push(row)
   }
-  const fields = [[by === 'hour' ? 'Hour (India time)' : 'Minute (India time)', 'time'], ['Sessions started', 'sessions']]
-  const busiest = data.reduce((a, b) => (b.sessions > a.sessions ? b : a), data[0])
+  const from = Math.min(zoom.from, data.length - 1)
+  const to = zoom.to == null ? data.length - 1 : Math.min(zoom.to, data.length - 1)
+  const nowMinute = series.find((s) => s.date === today)?.last
+  const total = (s, upTo) => Object.entries(s.counts).reduce((sum, [m, n]) => (Number(m) <= upTo ? sum + n : sum), 0)
+  const fields = [[by === 'hour' ? 'Hour (India time)' : 'Minute (India time)', 'time'], ...ready.map((s) => [comparing ? dayName(s.date, today) : 'Sessions started', s.date])]
+  const full = series.length > MAX_COMPARE
+  const quick = [['Day before', addDays(main.date, -1)], ['Week before', addDays(main.date, -7)]]
+  const parts = [
+    `sessions started in each ${by} of ${comparing ? 'each date' : main.date === today ? 'today' : dayName(main.date, today)}, from 12 am`,
+    'India time',
+    nowMinute !== undefined && `the current ${by} is still filling`,
+    by === 'minute' && 'drag the handles under the graph to zoom',
+    note,
+  ]
+  const common = { data, margin: { left: 0, right: 12, top: 8, bottom: 0 } }
+  const frame = [
+    <CartesianGrid key="grid" stroke="var(--grid)" vertical={false} />,
+    <XAxis key="x" dataKey="label" {...axis} interval={by === 'hour' ? 'preserveEnd' : 'preserveStartEnd'} minTickGap={by === 'hour' ? 6 : 24} />,
+    <YAxis key="y" {...axis} width={44} allowDecimals={false} />,
+  ]
   return (
-    <Card title="Sessions over time" sub={`${by === 'hour' ? 'sessions started in each hour of today' : 'sessions started in each of the last 60 minutes'} · India time · the current ${by} is still filling${note ? ` · ${note}` : ''}`}
+    <Card title="Sessions over time" sub={parts.filter(Boolean).join(' · ')}
       right={<span className="chip-row">
-        <Chips value={by} onChange={setBy} options={[{ value: 'minute', label: 'Per minute' }, { value: 'hour', label: 'Per hour' }]} />
-        <ExportBtn rows={data} name={`realtime-sessions-per-${by}`} fields={fields} />
+        <Chips value={by} onChange={(v) => { setBy(v); setZoom({ from: 0, to: null }) }} options={[{ value: 'minute', label: 'Per minute' }, { value: 'hour', label: 'Per hour' }]} />
+        <ExportBtn rows={data} name={`realtime-sessions-per-${by}-${main.date}`} fields={fields} />
         <CopyBtn getText={() => rowsToTsv(data, fields)} />
       </span>}>
-      <div role="img" aria-label={`Sessions per ${by}. Busiest: ${busiest.time} with ${busiest.sessions}.`}>
-        <ResponsiveContainer width="100%" height={220}>
-          <BarChart data={data} margin={{ left: 0, right: 12, top: 8, bottom: 0 }} barCategoryGap="20%">
-            <CartesianGrid stroke="var(--grid)" vertical={false} />
-            <XAxis dataKey="label" {...axis} minTickGap={6} />
-            <YAxis {...axis} width={44} allowDecimals={false} />
-            <Tooltip content={<Tip />} cursor={{ fill: 'var(--surface-2)', opacity: 0.7 }} />
-            <Bar dataKey="sessions" fill="var(--series-1)" radius={[4, 4, 0, 0]} maxBarSize={28} isAnimationActive={false} />
-          </BarChart>
+      <div className="chip-row rt-compare">
+        <span className="muted">Compare with</span>
+        {quick.map(([label, d]) => (
+          <button key={label} type="button" className="chip" title={dayName(d, today)} disabled={full || series.some((s) => s.date === d)} onClick={() => onAdd(d)}>{label}</button>
+        ))}
+        {full ? <span className="muted">Up to {MAX_COMPARE} dates: remove one to add another.</span>
+          : <DayInput value="" max={today} onPick={onAdd} label="Compare with another date" clear />}
+        {zoom.from > 0 || zoom.to != null ? by === 'minute' && <button type="button" className="btn small" onClick={() => setZoom({ from: 0, to: null })}>Reset zoom</button> : null}
+      </div>
+      {comparing && (
+        <div className="rt-days">
+          {series.map((s, i) => (
+            <span className="rt-day" key={s.date}>
+              <i style={{ background: s.color }} /><b>{dayName(s.date, today)}</b>
+              {s.counts ? <span className="muted">{num(total(s, s.last))} sessions{nowMinute !== undefined && ` · ${num(total(s, nowMinute))} by ${clock(nowMinute)}`}</span>
+                : s.error ? <span className="muted" title={s.error}>could not load <button type="button" className="btn small" onClick={() => onRetry(s.date)}>Try again</button></span>
+                  : <span className="muted">loading…</span>}
+              {i > 0 && <button type="button" className="icon-x" onClick={() => onRemove(s.date)} aria-label={`Stop comparing with ${dayName(s.date, today)}`} title="Remove">✕</button>}
+            </span>
+          ))}
+        </div>
+      )}
+      <div role="img" aria-label={`Sessions per ${by}: ${ready.map((s) => `${dayName(s.date, today)} ${total(s, s.last)}`).join(', ')}`}>
+        <ResponsiveContainer width="100%" height={by === 'minute' ? 260 : 220}>
+          {by === 'hour' && !comparing ? (
+            <BarChart {...common} barCategoryGap="20%">
+              {frame}
+              <Tooltip content={<Tip series={series} today={today} />} cursor={{ fill: 'var(--surface-2)', opacity: 0.7 }} />
+              <Bar dataKey={main.date} fill={main.color} radius={[4, 4, 0, 0]} maxBarSize={28} isAnimationActive={false} />
+            </BarChart>
+          ) : (
+            <LineChart {...common}>
+              {frame}
+              <Tooltip content={<Tip series={series} today={today} />} />
+              {[...ready].reverse().map((s) => (  // the day on screen is drawn last, on top
+                <Line key={s.date} dataKey={s.date} type="linear" stroke={s.color} strokeWidth={s === main ? 2 : 1.5} dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
+              ))}
+              {by === 'minute' && (
+                <Brush dataKey="label" height={26} travellerWidth={10} stroke="var(--text-muted)" fill="var(--surface-2)" startIndex={from} endIndex={to}
+                  onChange={({ startIndex, endIndex }) => setZoom({ from: startIndex, to: endIndex >= data.length - 1 ? null : endIndex })} />
+              )}
+            </LineChart>
+          )}
         </ResponsiveContainer>
       </div>
     </Card>
   )
 }
+
+export default memo(SessionsOverTime)  // the page redraws every second to age its rows; the graph only when its numbers change

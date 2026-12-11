@@ -25,8 +25,20 @@ SESSION_FLAGS = {k: f"coalesce({v}, false)" for k, v in {
 EMAIL = "coalesce(nullif(lower(u.email), ''), o.order_email)"
 
 
+def _plain(x: str) -> str:
+    """SQL: a value from an ad link as people typed it ('+' and %xx decoded)."""
+    return f"coalesce(try(url_decode(replace({x}, '+', ' '))), {x})"
+
+
+# the names of the campaign, ad set and ad a visit came from; where Meta has no match, what the link said
+_TAG = "nullif(s.campaign, '(not set)')"
+CAMPAIGN_NAME = f"coalesce(cn.name, {_plain(_TAG)})"
+ADSET_NAME = f"coalesce(asd.name, CASE WHEN s.channel = 'Paid Meta' THEN {_plain('sa.adset_id')} END)"  # elsewhere that link field is a search keyword
+AD_NAME = f"coalesce(ae.name, {_plain('sa.ad_id')})"
+
+
 SESSION_SORTS = {"started_at": "s.started_at", "events": "s.events", "duration_s": "s.duration_s", "order_value": "coalesce(o.order_value, 0)",
-                 "channel": "s.channel", "campaign": "s.campaign", "city": "nullif(lower(s.city), '')", "name": "nullif(lower(u.name), '')", "email": EMAIL,
+                 "channel": "s.channel", "campaign": f"lower({CAMPAIGN_NAME})", "adset_name": f"lower({ADSET_NAME})", "ad_name": f"lower({AD_NAME})", "city": "nullif(lower(s.city), '')", "name": "nullif(lower(u.name), '')", "email": EMAIL,
                  "stage": f"CASE WHEN {FLAG_ORDER} THEN 5 ELSE s.stage END", "device": "s.device", "pincode": "s.pincode"}
 
 
@@ -36,7 +48,8 @@ ORD_CTE = "WITH o AS (SELECT * FROM session_orders)"  # built once by the transf
 SESS_FROM = (" FROM sessions s LEFT JOIN o ON o.session_id = s.session_id LEFT JOIN users_360 u ON u.person_key = coalesce(s.user_id, s.visitor_key)"
              " LEFT JOIN journey_sessions jy ON jy.session_id = s.session_id LEFT JOIN session_attrib sa ON sa.session_id = s.session_id"
              " LEFT JOIN meta_ad_dim ae ON ae.ad_id = sa.ad_id LEFT JOIN session_meta sm ON sm.session_id = s.session_id"
-             " LEFT JOIN session_landing_product lp ON lp.session_id = s.session_id")
+             " LEFT JOIN session_landing_product lp ON lp.session_id = s.session_id LEFT JOIN meta_adset_dim asd ON asd.adset_id = sa.adset_id"
+             f" LEFT JOIN ({CAMPAIGN_NAMES_SQL}) cn ON cn.id = coalesce(sm.meta_campaign_id, nullif(s.campaign, '(not set)'))")
 
 
 def _sessions_where(d_from, d_to, include_excluded, search=None, channel=None, only_excluded=False, min_stage=0, has=None, lacks=None, match="any", pincode=None, event=None,
@@ -99,8 +112,9 @@ def _sessions_where(d_from, d_to, include_excluded, search=None, channel=None, o
                  OR coalesce(s.phone10,'') LIKE ? OR lower(coalesce(s.city,'')) LIKE ? OR lower(coalesce(u.name,'')) LIKE ? OR lower(s.campaign) LIKE ?
                  OR lower(coalesce({EMAIL}, '')) LIKE ? OR coalesce(s.pincode, '') LIKE ?
                  OR s.session_id IN (SELECT session_id FROM orders_clean WHERE session_id IS NOT NULL AND lower(order_id) LIKE ?)
-                 OR lower(coalesce(sa.ad_id, '')) LIKE ? OR lower(coalesce(ae.name, '')) LIKE ?{ev_or})"""
-        a += [like] * 13 + ([f"%{ev_term}%"] if ev_or else [])
+                 OR lower(coalesce(sa.ad_id, '')) LIKE ? OR lower(coalesce(ae.name, '')) LIKE ?
+                 OR lower(coalesce({CAMPAIGN_NAME}, '')) LIKE ? OR lower(coalesce({ADSET_NAME}, '')) LIKE ?{ev_or})"""
+        a += [like] * 15 + ([f"%{ev_term}%"] if ev_or else [])
     return w, a
 
 
@@ -120,7 +134,7 @@ def sessions(date_from: str | None = None, date_to: str | None = None, include_e
     total = one(f"{ORD_CTE} SELECT count(*) n {SESS_FROM} WHERE {w}", a)["n"]
     rows = q(f"""{ORD_CTE} SELECT s.session_id, s.started_at, s.duration_s, s.events, s.pageviews, s.channel, s.source, s.medium, s.campaign, s.landing_path,
         s.city, s.region, s.country, s.device, s.platform, s.is_app, s.user_id, u.name, {EMAIL} AS email, s.phone10, s.pincode, s.ip, s.visitor_key, s.key_events, CASE WHEN {FLAG_ORDER} THEN 5 ELSE s.stage END AS stage,
-        s.is_excluded, s.excl_reason, sa.ad_id, ae.name AS ad_name, sa.adset_id, sa.ad_match, sa.ad_raw, coalesce(jy.chat_opened, false) AS roop_opened, coalesce(jy.chat_asked, false) AS roop_asked, coalesce(o.n_orders, 0) AS order_count, o.order_value, o.other_value AS order_other_value, o.statuses AS order_statuses
+        s.is_excluded, s.excl_reason, {CAMPAIGN_NAME} AS campaign_name, {ADSET_NAME} AS adset_name, sa.ad_id, {AD_NAME} AS ad_name, sa.adset_id, sa.ad_match, sa.ad_raw, coalesce(jy.chat_opened, false) AS roop_opened, coalesce(jy.chat_asked, false) AS roop_asked, coalesce(o.n_orders, 0) AS order_count, o.order_value, o.other_value AS order_other_value, o.statuses AS order_statuses
         {SESS_FROM} WHERE {w} ORDER BY {order} {d} NULLS LAST, s.started_at DESC, s.session_id LIMIT ? OFFSET ?""", [*a, max(1, min(int(limit), 5000)), max(0, offset)])
     from .price_shoppers import session_products  # the products each visit touched (the Prices column)
     touched = session_products([r["session_id"] for r in rows])
