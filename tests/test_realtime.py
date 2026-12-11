@@ -6,6 +6,8 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
+import duckdb
+
 from mi import realtime
 
 T0 = datetime(2026, 12, 9, 10, 0, 0, tzinfo=timezone.utc)
@@ -114,6 +116,56 @@ class Sessions(unittest.TestCase):
         self.assertEqual(len(realtime._rt_state["events"]), 2)  # "a" came twice and is stored once
         self.assertLess(calls[1] - today.replace(hour=0, minute=0, second=0, microsecond=0), timedelta(days=1))
         self.assertGreaterEqual(calls[1], calls[0])
+
+
+class Names(unittest.TestCase):
+    A, B, C, D = (f"{n}0000000-0000-0000-0000-000000000000" for n in "abcd")
+
+    def setUp(self):
+        realtime._people.clear()
+
+    def rows(self):
+        return [{"who": "Known user", "user_id": i} for i in (self.A, self.B, self.C, self.D)]
+
+    def run_with(self, local, remote):
+        asked = []
+
+        class Fake:
+            def select(self, table, params, retries=5):
+                asked.append(params["id"])
+                if remote is None:
+                    raise RuntimeError("down")
+                return remote
+        rows = self.rows()
+        with patch.object(realtime, "q", lambda sql, args: local), patch.object(realtime, "ReadOnlySupabase", Fake):
+            realtime.name_rows(rows)
+        return [r["who"] for r in rows], asked
+
+    def test_name_from_the_account_then_phone_then_email(self):
+        local = [{"id": self.A, "name": "Asha", "phone_no": "+91 98765 43210", "email": None},
+                 {"id": self.B, "name": "", "phone_no": "+91 91234 56789", "email": "b@x.in"}]
+        remote = [{"id": self.B, "name": None, "phone_no": "+91 91234 56789", "email": "b@x.in"},
+                  {"id": self.C, "name": None, "phone_no": None, "email": "c@x.in"}]
+        who, asked = self.run_with(local, remote)
+        self.assertEqual(who, ["Asha", "9123456789", "c@x.in", "Known user"])
+        self.assertNotIn(self.A, asked[0])  # already named in the local copy
+
+    def test_a_failed_lookup_is_asked_again(self):
+        self.assertEqual(self.run_with([], None)[0], ["Known user"] * 4)
+        self.assertEqual(self.run_with([], [{"id": self.A, "name": "Asha"}])[0][0], "Asha")
+
+    def test_the_local_lookup_reads_the_users_table(self):
+        con = duckdb.connect()
+        con.execute("CREATE TABLE raw_users(id VARCHAR, name VARCHAR, phone_no VARCHAR, email VARCHAR)")
+        con.execute("INSERT INTO raw_users VALUES (?, 'Asha', NULL, NULL)", [self.A.upper()])
+
+        def local(sql, args):
+            cur = con.execute(sql, args)
+            return [dict(zip([c[0] for c in cur.description], r)) for r in cur.fetchall()]
+        rows = self.rows()[:1]
+        with patch.object(realtime, "q", local):
+            realtime.name_rows(rows)
+        self.assertEqual(rows[0]["who"], "Asha")
 
 
 class EarlierDays(unittest.TestCase):

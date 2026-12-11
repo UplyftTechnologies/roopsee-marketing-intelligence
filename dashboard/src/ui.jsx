@@ -30,20 +30,24 @@ export const Help = ({ id, text }) => (
   <span className="help" tabIndex={0} data-tip={text || GLOSSARY[id]} aria-label={text || GLOSSARY[id]}>ⓘ</span>
 )
 
-export const Card = ({ title, sub, right, children, style, help }) => (
-  <section className="card" style={style}>
-    {(title || right) && (
-      <div className="card-head">
-        <div>
-          <h3>{title}{help && <> <Help id={help} /></>}</h3>
-          {sub && <div className="sub">{sub}</div>}
-        </div>
-        <div className="card-actions">{right}<span className="copy-slot" /></div>
+/** `pinned`: optional; shown under the title and kept on screen with it while the rest of the card scrolls by. */
+export const Card = ({ title, sub, right, children, style, help, pinned }) => {
+  const head = (title || right) && (
+    <div className="card-head">
+      <div>
+        <h3>{title}{help && <> <Help id={help} /></>}</h3>
+        {sub && <div className="sub">{sub}</div>}
       </div>
-    )}
-    {children}
-  </section>
-)
+      <div className="card-actions">{right}<span className="copy-slot" /></div>
+    </div>
+  )
+  return (
+    <section className="card" style={style}>
+      {pinned ? <div className="card-pin">{head}{pinned}</div> : head}
+      {children}
+    </section>
+  )
+}
 
 /** Change vs the previous period. kind 'count' → relative %, 'rate' → percentage-point difference. */
 export function delta(cur, prev, kind = 'count') {
@@ -171,7 +175,7 @@ function useCopySlot(box) {
   const [slot, setSlot] = useState(null)
   useEffect(() => {
     const card = box.current?.closest('.card')
-    const target = card?.querySelector(':scope > .card-head .copy-slot')
+    const target = card?.querySelector(':scope > .card-head .copy-slot, :scope > .card-pin > .card-head .copy-slot')
     setSlot(target && card.querySelectorAll('.tbl').length === 1 ? target : null)
   })
   return slot

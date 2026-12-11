@@ -282,6 +282,53 @@ def _excluded(events: list[dict]) -> tuple[set, dict]:
     return bad_s, why
 
 
+# ---------------------------------------------------------------- who a logged-in visitor is
+# Events often carry no name, so it comes from the account: the local copy first, then Supabase for accounts the copy lacks or has no name for
+# (someone who signed up or added a name since the last Refresh).
+_people: dict = {}  # user id -> (when looked up, {"name", "phone_no", "email"})
+PEOPLE_TTL = 300
+_UUID = re.compile(r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
+
+
+def _real_name(name) -> str | None:
+    n = str(name or "").strip()
+    return None if n.lower() in ("", "guest") else n
+
+
+def _people_for(ids: set) -> dict:
+    now = time.monotonic()
+    want = [i for i in ids if i not in _people or now - _people[i][0] > PEOPLE_TTL]
+    if want:
+        found = {}
+        try:
+            found = {r["id"]: r for r in q("SELECT lower(id) AS id, name, phone_no, email FROM raw_users WHERE lower(id) IN (SELECT unnest(?::VARCHAR[]))", [want])}
+        except Exception:  # no local copy yet
+            pass
+        ask = [i for i in want if _UUID.match(i) and not _real_name(found.get(i, {}).get("name"))]
+        failed = False
+        try:
+            for n in range(0, len(ask), 100):
+                for r in ReadOnlySupabase().select("users", {"select": "id,name,phone_no,email", "id": f"in.({','.join(ask[n:n + 100])})"}, retries=1):
+                    found[str(r["id"]).lower()] = r
+        except Exception:  # the feed itself still shows: these are asked again next time
+            failed = True
+        for i in want:
+            if i in found or not (failed and i in ask):
+                _people[i] = (now, found.get(i, {}))
+    return {i: _people[i][1] for i in ids if i in _people}
+
+
+def name_rows(rows: list[dict]) -> None:
+    """Replace "Known user" with the account's name, or like the Sessions page its phone number (then email) when it has no name."""
+    unnamed = [r for r in rows if r["who"] == "Known user" and r["user_id"]]
+    if not unnamed:
+        return
+    people = _people_for({r["user_id"] for r in unnamed})
+    for r in unnamed:
+        u = people.get(r["user_id"], {})
+        r["who"] = _real_name(u.get("name")) or re.sub(r"\D", "", str(u.get("phone_no") or ""))[-10:] or u.get("email") or r["who"]
+
+
 # ---------------------------------------------------------------- building sessions
 def _dedupe(evs: list[dict]) -> list[dict]:
     """Drop the same action repeated within 2 seconds on the same page (the tracker often fires twice), like the other pages do."""
@@ -443,7 +490,7 @@ def build_sessions(events: list[dict], now: datetime, include_excluded: bool = F
         rows.append({
             "session_id": sid, "started_at": first["ts"].isoformat(), "last_at": last["ts"].isoformat(), "age_s": round(age), "live": age <= LIVE_S,
             "events": len(evs), "duration_s": round(active_s), "who": (ident["user_name"] if ident and ident["user_name"] else None) or ("Known user" if ident else "Visitor"),
-            "known": bool(ident), "entry": _path(first["page"]), "current": _path(cur), "last_event": last["name"], "device": _device(first),
+            "known": bool(ident), "user_id": next((e["user_id"] for e in evs if e["user_id"]), None), "entry": _path(first["page"]), "current": _path(cur), "last_event": last["name"], "device": _device(first),
             "place": loc or first["country"] or "", "source": _source(first), "channel": _channel(first), "stage": stage, "stage_name": STAGES[stage],
             "product_view": "product_view" in keys, "cart": "add_to_cart" in keys, "checkout": "checkout_view" in keys, "ordered": "order_placed" in keys,
             "pay": "pay_started" in keys, "login": "login" in keys or any(e["user_id"] for e in evs), "login_now": "login" in keys, "quiz": "quiz_completed" in keys,
@@ -482,6 +529,7 @@ def realtime(include_excluded: bool = False, refresh_now: bool = False, date: st
     # nothing is "live" on an earlier day, also in the first minutes after its midnight
     seen_at = now if day is None else max(now, _bounds(day)[1] + timedelta(seconds=LIVE_S + 1))
     out = build_sessions(events, seen_at, include_excluded)
+    name_rows(out["sessions"])
     return {"day": str(day or _day_start().date()), "today": day is None, "as_of": as_of.isoformat() if as_of else None, "feed_error": err,
             "live_window_s": LIVE_S, "stages": STAGES, "server_now": now.isoformat(), **out}
 

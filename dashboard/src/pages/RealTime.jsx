@@ -5,6 +5,7 @@ import { Badge, Card, Chips, ExportBtn, Kpi, Search, Skeleton, Table } from '../
 import { SessionEventsTable } from '../components/profile'
 import FlagRow from '../components/FlagRow'
 import SessionsOverTime, { MAX_COMPARE } from '../components/SessionsOverTime'
+import Icon from '../components/Icon'
 import { DayInput, addDays, dayName, istDay, minuteOfDay } from '../components/days'
 
 const INTERVALS = [[5, '5 seconds'], [10, '10 seconds'], [30, '30 seconds'], [60, '1 minute'], [300, '5 minutes']]  // 10 seconds is the default
@@ -142,6 +143,7 @@ export default function RealTime() {
   const [loading, setLoading] = useState(false)
   const [now, setNow] = useState(Date.now())
   const gotAt = useRef(Date.now())
+  const nav = useRef(null)
 
   const today = istDay(now)
   const date = picked && picked < today ? picked : ''  // an earlier day; '' = today, live
@@ -173,6 +175,14 @@ export default function RealTime() {
     return () => { clearInterval(t); document.removeEventListener('visibilitychange', vis) }
   }, [live, date, load, secs])
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t) }, [])
+  useEffect(() => {  // the table's heading is pinned under the bar, whose height changes when it wraps
+    const el = nav.current
+    const set = () => document.documentElement.style.setProperty('--rt-nav-h', `${el.offsetHeight}px`)
+    set()
+    const ro = new ResizeObserver(set)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
 
   const shown = data?.forDate === date ? data : null  // what was last received, when it is for the date on screen
   const q = search.trim().toLowerCase()
@@ -227,45 +237,54 @@ export default function RealTime() {
   const age = (r) => r.age_s + Math.max(0, (now - gotAt.current) / 1000)  // seconds since the last event, kept ticking between polls
   const narrowed = shown && rows.length < shown.sessions.length  // by the session filters, the chips or the search
   const stale = !date && shown?.as_of ? (now - new Date(shown.as_of).getTime()) / 1000 : null
+  // today, switched to live, but nothing new is arriving: the bar must not keep saying "Live"
+  const behind = !date && live && Boolean(shown ? shown.feed_error || err || (stale != null && stale > Math.max(60, secs * 3)) : err)
+  const status = date ? ['past', 'Past day'] : !live ? ['paused', 'Paused'] : behind ? ['behind', 'Behind'] : ['live', 'Live']
+  const nFilters = Object.values(flags).filter((v) => v !== 'any').length + Object.values(details).filter(Boolean).length
   const note = [narrowed && `only the ${num(rows.length)} sessions shown below`, compared.length && narrowed && 'your filters apply to every date',
     compared.length && view === 'live' && 'except “Live”, on other dates'].filter(Boolean).join(' · ')
 
   return (
     <>
-      <div className="lv-top">
-        {!date && (
-          <button type="button" className={`lv-pill${live ? ' on' : ''}`} aria-pressed={live} onClick={() => setLive(!live)} title={live ? 'Pause automatic updates' : 'Resume automatic updates'}>
-            <span className={`lv-dot${live ? ' pulse' : ' off'}`} />{live ? 'Live' : 'Paused'}
+      <div ref={nav} className="rt-nav" role="toolbar" aria-label="Real Time controls">
+        <div className="rt-group">
+          {date ? <span className="rt-status past"><Icon name="calendar" size={15} />{status[1]}</span> : (
+            <button type="button" className={`rt-status ${status[0]}`} aria-pressed={live} onClick={() => setLive(!live)} title={live ? 'Pause automatic updates' : 'Resume automatic updates'}>
+              <span className={`lv-dot${status[0] === 'live' ? ' pulse' : status[0] === 'paused' ? ' off' : ''}`} />{status[1]}
+            </button>
+          )}
+          <div className="rt-stepper">
+            <button type="button" onClick={() => pickDay(addDays(shownDay, -1))} aria-label="Previous day" title="Previous day"><Icon name="left" size={16} /></button>
+            <DayInput value={shownDay} max={today} onPick={pickDay} label="Date to show" />
+            <button type="button" onClick={() => pickDay(addDays(shownDay, 1))} disabled={!date} aria-label="Next day" title="Next day"><Icon name="right" size={16} /></button>
+          </div>
+          {date && <button type="button" className="btn" onClick={() => pickDay(today)}>Today</button>}
+          <span className="rt-when" role="status">
+            {date ? dayName(date, today) : loading ? 'Updating…' : `Updated ${ago(Math.max(0, (now - gotAt.current) / 1000))}`}
+            <small>India time</small>
+          </span>
+        </div>
+        <div className="rt-group rt-actions">
+          <button type="button" className={`btn rt-btn${panel ? ' primary' : ''}`} aria-expanded={panel} onClick={() => setPanel(!panel)}>
+            <Icon name="sliders" size={15} />Session filters{nFilters > 0 && <span className="rt-count">{nFilters}</span>}
           </button>
-        )}
-        <span className="rt-date">
-          <button type="button" className="btn small" onClick={() => pickDay(addDays(shownDay, -1))} aria-label="Previous day" title="Previous day">‹</button>
-          <DayInput value={shownDay} max={today} onPick={pickDay} label="Date to show" />
-          <button type="button" className="btn small" onClick={() => pickDay(addDays(shownDay, 1))} disabled={!date} aria-label="Next day" title="Next day">›</button>
-          {date && <button type="button" className="btn small" onClick={() => pickDay(today)}>Today</button>}
-        </span>
-        <span className="muted" style={{ fontSize: 13 }} role="status">
-          {date ? `${dayName(date, today)} · India time` : `${loading ? 'Updating…' : `Updated ${ago(Math.max(0, (now - gotAt.current) / 1000))}`} · Today, India time`}
-        </span>
-        <span className="lv-spacer" />
-        {!date && (
-          <>
-            <label className="muted lv-ctl">Refresh every
-              <select value={secs} onChange={(e) => setSecs(Number(e.target.value))} aria-label="Refresh interval">
-                {INTERVALS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-              </select>
-            </label>
-            <button type="button" className="btn small" onClick={() => load(true)} disabled={loading}>Update now</button>
-          </>
-        )}
+          {nFilters > 0 && <button type="button" className="btn" onClick={() => { setFlags({}); setDetails({}) }}>Clear</button>}
+          {!date && (
+            <>
+              <span className="rt-sep" />
+              <label className="rt-every">Refresh every
+                <select value={secs} onChange={(e) => setSecs(Number(e.target.value))} aria-label="Refresh interval">
+                  {INTERVALS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                </select>
+              </label>
+              <button type="button" className="btn rt-btn" onClick={() => load(true)} disabled={loading}><Icon name="refresh" size={15} />Update now</button>
+            </>
+          )}
+        </div>
       </div>
       {!shown ? (err ? <div className="banner err" role="alert">Could not load {date ? dayName(date, today) : 'live events'}. {err} <button type="button" className="btn small" onClick={() => load(true)}>Try again</button></div>
         : <>{date && <p className="muted" role="status">Reading {dayName(date, today)}… the first time can take up to half a minute.</p>}<Skeleton /></>) : (
         <>
-          <div className="chip-row">
-            <button type="button" className={`btn ${panel ? 'primary' : ''}`} aria-expanded={panel} onClick={() => setPanel(!panel)}>Session filters {panel ? '▴' : '▾'}</button>
-            {(Object.values(flags).some((v) => v !== 'any') || Object.values(details).some(Boolean)) && <button type="button" className="btn" onClick={() => { setFlags({}); setDetails({}) }}>Clear session filters</button>}
-          </div>
           {panel && <Card title="Filter sessions" sub="Choose Did or Did not for actions, then narrow by source, ad, page, or place. Filters apply to the date on screen and to compared dates.">
             <div className="filter-grid">
               <div className="filter-group"><div className="filter-title">Shopping</div>{ACTION_KEYS.slice(0, 5).map(([key, label]) => <FlagRow key={key} label={label} state={flags[key] || 'any'} onChange={(v) => setFlag(key, v)} />)}</div>
@@ -306,19 +325,21 @@ export default function RealTime() {
           <SessionsOverTime key={shownDay} series={series} today={today} onAdd={addCompare} onRemove={removeCompare} onRetry={retryDay} note={note} />
 
           <Card title={date ? `Sessions on ${dayName(date, today)}` : "Today's sessions"} sub={`Click a row to see its events.${shown.total > shown.sessions.length ? ` Showing the latest ${shown.sessions.length} of ${num(shown.total)}.` : ''}`}
-            right={<ExportBtn rows={rows} name={`realtime-sessions-for-${shownDay}`} />}>
-            <div className="chip-row">
-              <Search value={search} onChange={setSearch} placeholder="Search name, page, place, source, campaign, ad set, ad or session id…" />
-              <label className="muted lv-ctl" title="Staff, test, developer and bot traffic is hidden by default, like on the other pages">
-                <input type="checkbox" checked={showInternal} onChange={(e) => setShowInternal(e.target.checked)} /> Include internal / test
-              </label>
-              <Chips value={view} onChange={setOnly} options={filterOptions} />
-            </div>
+            right={<ExportBtn rows={rows} name={`realtime-sessions-for-${shownDay}`} />}
+            pinned={(
+              <div className="chip-row">
+                <Search value={search} onChange={setSearch} placeholder="Search name, page, place, source, campaign, ad set, ad or session id…" />
+                <label className="muted lv-ctl" title="Staff, test, developer and bot traffic is hidden by default, like on the other pages">
+                  <input type="checkbox" checked={showInternal} onChange={(e) => setShowInternal(e.target.checked)} /> Include internal / test
+                </label>
+                <Chips value={view} onChange={setOnly} options={filterOptions} />
+              </div>
+            )}>
             <Table id="realtime.sessions.v3" resetKey={`${shownDay}|${view}|${q}`} rows={rows} rowId={(r) => r.session_id} onRow={(r) => setOpen(r.session_id)}
               rowClass={(r) => `${r.is_excluded ? 'excluded' : ''} ${r.live ? 'lv-live' : ''}`} empty={view === 'all' && !q ? (date ? 'No sessions on this day.' : 'No sessions yet today.') : 'No sessions match. Try another filter or clear the search.'}
               cols={[
                 { label: 'Last activity', cls: 'nw', sortBy: 'last_at', render: (r) => <>{date ? tod(r.last_at) : <><span className={`lv-dot${r.live ? ' pulse' : ' off'}`} title={r.live ? 'Live' : 'Not active right now'} /> <span title={tod(r.last_at)}>{ago(age(r))}</span></>}{r.is_excluded && <> <Badge tone="bad">internal</Badge></>}</> },
-                { label: 'Who', cls: 'nw', sortBy: 'who', render: (r) => (r.known ? <b>{r.who}</b> : <span className="muted">{r.who}</span>) },
+                { label: 'Who', cls: 'nw', sortBy: 'who', render: (r) => (r.known ? <b className="trunc" style={{ display: 'inline-block', maxWidth: 200, verticalAlign: 'bottom' }} title={r.who}>{r.who}</b> : <span className="muted">{r.who}</span>) },
                 { label: 'On page', render: (r) => <span className="trunc" style={{ display: 'inline-block', maxWidth: 220 }} title={pretty(r.current)}>{pageName(r.current)}</span> },
                 { label: 'Progress', cls: 'nw', sortBy: 'stage', render: (r) => <Steps n={r.stage} /> },
                 { label: 'Place', render: (r) => (r.place ? <span className="trunc" style={{ display: 'inline-block', maxWidth: 160 }} title={r.place}>{r.place}</span> : <span className="muted">–</span>) },
