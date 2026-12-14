@@ -44,6 +44,17 @@ RAW_SCHEMAS = {
         "product_id": "VARCHAR", "product_name": "VARCHAR", "brand": "VARCHAR", "category_l1": "VARCHAR",
         "category_l2": "VARCHAR", "mrp": "DOUBLE", "selling_price": "DOUBLE",
         "sku_size": "VARCHAR", "product_link": "VARCHAR", "bar_code": "VARCHAR", "images": "VARCHAR",
+        "master_id": "BIGINT",  # the sheet row's number: the inventory tables point at products with it
+    },
+    # Stock held (Inventory page): what is on the shelf now, each batch received, and the ledger of every purchase / sale / write-off.
+    "raw_inventory_stock": {"product_id": "BIGINT", "quantity": "BIGINT", "updated_at": "TIMESTAMPTZ"},
+    "raw_inventory_batches": {
+        "id": "BIGINT", "product_id": "BIGINT", "expiry_date": "DATE", "quantity": "BIGINT", "received_at": "TIMESTAMPTZ", "updated_at": "TIMESTAMPTZ",
+        "procured_on": "DATE", "expiry_alert": "VARCHAR", "barcode": "VARCHAR",
+    },
+    "raw_inventory_movements": {
+        "id": "BIGINT", "product_id": "BIGINT", "type": "VARCHAR", "quantity": "BIGINT", "stock_after": "BIGINT", "created_at": "TIMESTAMPTZ",
+        "source": "VARCHAR", "order_id": "VARCHAR", "expiry_date": "DATE", "procured_on": "DATE", "barcode": "VARCHAR",
     },
     # Roop (the skin assistant) chats. Only the columns the dashboard needs: prompt_messages / raw_response (fine-tuning data) are never pulled.
     "raw_chat_logs": {

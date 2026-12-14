@@ -20,6 +20,7 @@ mi/orders.py       orders, order analytics, basket lab              mi/exclusion
 mi/gmc.py          Google Merchant Center sync (read only)          mi/merchant.py     the Merchant Center page (and mi/market.py)
 mi/meta_ads.py     Meta Ads joined to sessions and orders           mi/alerts.py       what changed this week, weekly summary
 mi/payload.py      which event payload fields are kept              tests/             safety checks (see "Tests")
+mi/inventory.py    stock, batches and the stock ledger (Inventory page)
 ```
 
 ## Quick start (macOS, Linux, Windows – terminal only)
@@ -123,6 +124,14 @@ filters for placement, app, audience, image or video, campaign, ad set and ad. I
 **Meta Ads → Performance map** draws every ad that spent in the dates as its picture, by spend (across) and a measure you choose (up): web visits, quiz, funnel, clicks,
 engagement, rates and costs (`dashboard/src/pages/map/metrics.js`), filters by campaign, ad set, ad type and active ads, and a daily chart for the ad you click. It needs the Meta sync (`META_ACCESS_TOKEN`);
 ad types come from the creative (`mi/meta_map.py`). Both axes have a Log / Linear switch (`dashboard/src/pages/map/layout.js`).
+
+## Inventory (Catalog & pricing → Inventory)
+
+Stock on hand, every batch with its expiry, and the ledger of purchases, sales and write-offs. The refresh copies Supabase's `store_inventory`, `inventory_batches` and
+`inventory_movements` (read only; the page is as fresh as the last Refresh) and joins them to the catalog by `master_products.id` (kept as `raw_catalog_master.master_id`,
+so one Refresh after upgrading is needed for product names). The page, `mi/inventory.py`, has three tabs: Stock, Batches & expiry and Movements, with CSV export.
+The limits (low stock: 2 units or under 7 days of cover; expiring: 90 days; sales window: 30 days) are `INVENTORY_RULES` at the top of `mi/inventory.py`.
+Write-offs are ledger rows of type `sale` with source `writeoff`: shown on their own, never counted as sales. How each number is worked out is on the Data dictionary page.
 
 ## Merchant Center (Catalog & pricing → Merchant Center)
 

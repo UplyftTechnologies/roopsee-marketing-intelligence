@@ -28,12 +28,15 @@ SMALL_TABLES = {  # raw table -> (supabase table, columns to select)
     "raw_visitor_links": ("visitor_identity_links", None),
     "raw_customer_address": ("customer_address", None),
     "raw_catalog_roopsee": ("roopsee_products", None),
+    "raw_inventory_stock": ("store_inventory", None),  # optional, like the two below: a key without access to them must not stop the refresh
+    "raw_inventory_batches": ("inventory_batches", None),
+    "raw_inventory_movements": ("inventory_movements", None),
     "raw_chat_logs": ("assistant_chat_logs", None),  # optional: a key without access to it must not stop the refresh
     # master catalog has columns like "Product-id" / "Product Name": alias them to snake_case in the request
     "raw_catalog_master": ("master_products",
                            'product_id:"Product-id",product_name:"Product Name",brand:Brand,category_l1:"Category L1",'
                            'category_l2:"Category L2",mrp:MRP,selling_price:"Selling Price",sku_size:"SKU Size",product_link:"Product Link",'
-                           'bar_code,images:Images'),  # size / link / barcode feed the Price intelligence tab; the sheet's hand-typed competitor prices are not pulled
+                           'bar_code,images:Images,master_id:id'),  # size / link / barcode feed the Price intelligence tab; the sheet's hand-typed competitor prices are not pulled
 }
 
 
@@ -125,7 +128,7 @@ def extract_events(con, progress=None) -> int:
     return n
 
 
-OPTIONAL = {"raw_chat_logs"}
+OPTIONAL = {"raw_chat_logs", "raw_inventory_stock", "raw_inventory_batches", "raw_inventory_movements"}
 
 
 def extract_small(con, progress=None, only=None) -> None:
@@ -143,6 +146,8 @@ def extract_small(con, progress=None, only=None) -> None:
                 params = {"select": select_override or ",".join(schema), "limit": PAGE, "offset": off}
                 if "id" in schema:  # stable paging
                     params["order"] = "id.asc"
+                elif raw == "raw_inventory_stock":  # one row per product
+                    params["order"] = "product_id.asc"
                 try:
                     page = sb.select(src, params)
                 except RuntimeError as exc:

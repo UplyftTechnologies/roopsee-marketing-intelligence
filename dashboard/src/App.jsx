@@ -21,6 +21,7 @@ const SpeedPage = lazy(() => import('./pages/SpeedPage'))
 const Products = lazy(() => import('./pages/Products'))
 const Prices = lazy(() => import('./pages/Prices'))
 const Procurement = lazy(() => import('./pages/Procurement'))
+const Inventory = lazy(() => import('./pages/Inventory'))
 const Gmc = lazy(() => import('./pages/Gmc'))
 const RealTime = lazy(() => import('./pages/RealTime'))
 const Events = lazy(() => import('./pages/Events'))
@@ -48,6 +49,7 @@ const NAV = [
   ['products', 'Products', 'tag', 'Roopsee catalog and offer prices', Products, 'Catalog & pricing'],
   ['prices', 'Price intelligence', 'trend', 'Compare Roopsee with Nykaa, Tira and Purplle', Prices, 'Catalog & pricing'],
   ['procurement', 'Procurement', 'tag', 'Where to source each product for less', Procurement, 'Catalog & pricing'],
+  ['inventory', 'Inventory', 'box', 'Stock on hand, batches with expiry, purchases and sales', Inventory, 'Catalog & pricing'],
   ['gmc', 'Merchant Center', 'basket', 'Google clicks, price comparison and product status', Gmc, 'Catalog & pricing'],
   ['orders', 'Orders', 'receipt', 'Orders, payments and delivery', Orders, 'Sales & checkout'],
   ['funnel', 'Funnel & checkout', 'funnel', 'Where shoppers drop off', Funnel, 'Sales & checkout'],
@@ -257,14 +259,14 @@ export default function App() {
   const cur = [...NAV, ...EXTRA].find((n) => n[0] === tab) || NAV[0]
   const railActive = tab === 'person' ? 'users' : tab === 'session' ? 'sessions' : tab === 'order' ? 'orders' : tab
   const Page = cur[4]
-  const isProducts = tab === 'products'
-  const showEventFreshness = !isProducts && tab !== 'prices' && tab !== 'procurement' && tab !== 'realtime' && tab !== 'gmc'
+  const isCatalog = tab === 'products' || tab === 'inventory'  // pages about the shop's own data, not site traffic: no dates, device or traffic filters
+  const showEventFreshness = !isCatalog && tab !== 'prices' && tab !== 'procurement' && tab !== 'realtime' && tab !== 'gmc'
   const dateless = tab === 'loyalty' || tab === 'audiences'
   // pages built on people or campaigns (not on visits) cannot be narrowed by device
   // the pages that show revenue and orders can count only paid sales
   const salesApplies = ['home', 'performance', 'orders', 'basket', 'funnel', 'flow'].includes(tab)
-  const deviceApplies = !isProducts && !['campaigns', 'cohorts', 'users', 'audiences', 'loyalty', 'realtime', 'meta', 'gmc', 'exclusions', 'data', 'dictionary', 'person'].includes(tab)
-  const noDates = isProducts || dateless || ['realtime', 'exclusions', 'data', 'dictionary', 'person', 'session', 'order'].includes(tab)
+  const deviceApplies = !isCatalog && !['campaigns', 'cohorts', 'users', 'audiences', 'loyalty', 'realtime', 'meta', 'gmc', 'exclusions', 'data', 'dictionary', 'person'].includes(tab)
+  const noDates = isCatalog || dateless || ['realtime', 'exclusions', 'data', 'dictionary', 'person', 'session', 'order'].includes(tab)
   const job = meta?.job
   const c = meta?.counts
   const tc = meta?.tracking_change
@@ -280,7 +282,7 @@ export default function App() {
     deviceApplies && deviceType && [DEVICE_OPTIONS.find(([key]) => key === deviceType)?.[1] || deviceType, () => setDeviceType('')],
     salesApplies && salesBasis && [SALES_OPTIONS.find(([key]) => key === salesBasis)?.[1] || salesBasis, () => setSalesBasis('')],
   ].filter(Boolean)
-  const showReportFilters = !isProducts && !['gmc', 'realtime', 'exclusions', 'data', 'dictionary', 'person', 'session', 'order'].includes(tab)
+  const showReportFilters = !isCatalog && !['gmc', 'realtime', 'exclusions', 'data', 'dictionary', 'person', 'session', 'order'].includes(tab)
   const startRefresh = async () => {
     setStartingRefresh(true)
     setRefreshError('')
@@ -403,10 +405,10 @@ export default function App() {
           </header>
           {refreshError && <div className="notice" role="alert"><Icon name="alert" size={18} />Could not refresh the dashboard. {refreshError}</div>}
           {showEventFreshness && freshTone === 'bad' && !job?.running && <div className="notice" role="note"><Icon name="info" size={18} />The latest site activity is {ageText}. Use Refresh dashboard to pull newer events.</div>}
-          {!isProducts && deviceType && !deviceApplies && !['exclusions', 'data', 'dictionary', 'gmc'].includes(tab) && <div className="notice" role="note"><Icon name="info" size={18} />The device filter does not apply to this page: it is built on people or campaigns, not on single visits.</div>}
+          {!isCatalog && deviceType && !deviceApplies && !['exclusions', 'data', 'dictionary', 'gmc'].includes(tab) && <div className="notice" role="note"><Icon name="info" size={18} />The device filter does not apply to this page: it is built on people or campaigns, not on single visits.</div>}
           {dateless && <div className="notice" role="note"><Icon name="info" size={18} />All-time view: the date range does not apply to this page.</div>}
           <main className="page" key={navKey} id="main-content" tabIndex={-1} ref={mainRef}>
-            {!isProducts && meta && !meta.ready
+            {!isCatalog && meta && !meta.ready
               ? <div className="banner err">No analytics tables yet. Run <span className="mono">python3 run.py</span> or press “Refresh”.</div>
               : <Suspense fallback={<div className="skeleton" style={{ height: 320 }} />}><Page /></Suspense>}
           </main>

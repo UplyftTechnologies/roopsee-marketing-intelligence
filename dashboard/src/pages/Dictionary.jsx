@@ -208,6 +208,16 @@ const SECTIONS = [
     ['Price benchmark', 'Google\u2019s typical price for the same product at other sellers, beside the price in your product feed. Dearer or cheaper means more than 5% away from it. Latest sync only, no history.'],
     ['Product health', 'Approval status, stock, listed issues and Google\u2019s \u201cclick potential\u201d estimate, as of the latest sync.'],
   ]],
+  ['Inventory', [
+    ['Units in stock', 'The quantity in the shop\u2019s stock table (store_inventory), as of the last Refresh. It always equals the units left across a product\u2019s batches; “Stock ≠ batches” appears if the two ever disagree.'],
+    ['Stock value', 'Units in stock × the current selling price. It is not what the stock cost to buy.'],
+    ['Sold, and write-offs', 'Units sold in the last 30 days, from the stock ledger (website and app sales). A write-off is recorded in the ledger as a sale with source “writeoff”: it is shown on its own and never counted as a sale.'],
+    ['Days of cover', 'Units in stock ÷ units sold per day over the last 30 days. Blank when nothing sold.'],
+    ['Low stock', 'In stock, with 2 units or fewer, or less than 7 days of cover.'],
+    ['Expiring', 'A product with units in a batch that expires within 90 days, or has already expired. Batches with no expiry date are never counted as expiring. “Flagged near expiry” is the separate alert already set in the shop\u2019s system.'],
+    ['Not selling', 'In stock, with no sale in the last 30 days.'],
+    ['Status', 'One label per product, in this order: Out of stock, Expiring, Low, Not selling, OK.'],
+  ]],
   ['Data and trust', [
     ['Hidden (excluded) traffic', 'Staff, test, development, bot and non-India traffic, and anything you add on the Exclusions page. It is flagged, never deleted, and can be shown again from the “Internal traffic” menu.'],
     ['Dates and time zone', 'All dates and times are Indian Standard Time (IST).'],
