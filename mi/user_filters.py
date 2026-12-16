@@ -37,7 +37,8 @@ COLUMN_FLAGS = {"product": "coalesce(product_sessions, 0) > 0", "cart": "coalesc
                 "order": "coalesce(orders, 0) > 0", "quiz_done": "coalesce(quiz_sessions, 0) > 0", "phone": "nullif(phone10, '') IS NOT NULL",
                 "pincode": "delivery_pincode IS NOT NULL", "address": "coalesce(has_saved_address, false)"}
 # the switches that need the person's visits: flag -> (table it needs besides sessions, condition on s / j)
-VISIT_FLAGS = {"pay": (None, "s.f_pay"), "search": (None, "s.f_search"), "roop": ("journey_sessions", "j.chat_opened"), "roop_asked": ("journey_sessions", "j.chat_asked")}
+VISIT_FLAGS = {"pay": (None, "s.f_pay"), "search": (None, "s.f_search"), "roop": ("journey_sessions", "j.chat_opened"), "roop_asked": ("journey_sessions", "j.chat_asked"),
+               **{k: ("session_flags", f"j.f_{k}") for k in ("blog", "blog_done", "returning", "after_delivery", "tracking", "tracking_link", "oos")}}
 LABEL_FLAGS = tuple(key for _, key, *_ in D.LABELS if key not in QUIZ_LABELS)  # "label:<key>": the person carries that Audiences label
 # the quick views: each sets exactly these filters and leaves the others alone
 VIEW_KEYS = ("has", "lacks", "match", "segment", "account", "lastseen")

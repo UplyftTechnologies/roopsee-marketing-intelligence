@@ -152,6 +152,17 @@ by a few sessions from the Sessions page).
 up to 3 other dates over the day on screen, with each date's total and, when today is among them, its total by the current time. The session filters, the
 chips and the search box apply to every date.
 
+## Blog, revisit and out-of-stock filters
+
+**Sessions** and **Users** have switches for: read a blog, finished a blog, saw an out-of-stock product, returning visitor, came back after
+delivery, tracked an order, opened a tracking link. The definitions are at the top of `mi/visit_flags.py` and on the Data dictionary page.
+"Came back after delivery" counts only orders that have a delivery time recorded.
+
+**Sessions → Out of stock viewed** (quick view) has two sides: **Products** (times viewed, visits, people, repeat viewers, reachable by phone,
+bought later, stock now: out of stock or restocked, with a switch for only what is still out) and **Visits**. Click a product to see its visits. Both follow the dates and filters on screen.
+
+The rebuild makes the `session_flags` and `stock_views` tables; a data file built by an earlier version gets them when the dashboard starts.
+
 ## From a pain point to the visits
 
 Every number on **Pain points** (problems, tiles, spikes, payment failures, pincodes, out-of-stock products, slow pages, daily bars) opens **Sessions** with exactly those

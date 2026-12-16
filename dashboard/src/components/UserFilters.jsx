@@ -3,7 +3,7 @@ import { useApi } from '../api'
 import { Card, Chips } from '../ui'
 import FlagRow from './FlagRow'
 import MultiSelect from './MultiSelect'
-import { CONTACT, DATES, DID, INTERESTS, LISTS, RANGES, put, setSwitch, stateOf } from './userFilterModel'
+import { CONTACT, DATES, DID, INTERESTS, LISTS, RANGES, REVISITS, put, setSwitch, stateOf } from './userFilterModel'
 import './filters.css'
 
 const IS_WORDS = ['Any', 'Is', 'Is not']
@@ -59,9 +59,15 @@ export default function UserFilters({ value, onChange, facets }) {
           {list('age')}{list('gender')}{list('skin')}
           {switches(CONTACT, IS_WORDS)}
         </div>
+        <div className="uf-stack">
         <div className="filter-group">
           <div className="filter-title">What they did</div>
           {switches(DID)}
+        </div>
+        <div className="filter-group">
+          <div className="filter-title">Revisits</div>
+          {switches(REVISITS)}
+        </div>
         </div>
         <div className="filter-group">
           <div className="filter-title">Interests and behaviour</div>

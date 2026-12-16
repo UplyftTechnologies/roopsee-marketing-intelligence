@@ -68,6 +68,14 @@ class SessionFilters(unittest.TestCase):
             with self.subTest(flag=flag):
                 self.assertEqual(total(has=flag) + total(lacks=flag), every, f'"did {flag}" + "did not {flag}" must equal all sessions')
 
+    def test_each_out_of_stock_product_lists_as_many_visits_as_it_counts(self):
+        rows = api.session_stock_products(has="oos")["rows"]
+        for r in rows[:5]:
+            with self.subTest(product=r["name"]):
+                self.assertEqual(total(has="oos", stock=r["name"]), r["visits"])
+                self.assertLessEqual(r["people"], r["visits"])
+                self.assertLessEqual(r["repeat_people"], r["people"])
+
     def test_no_missing_flags(self):
         row = one("""SELECT count(*) FILTER (WHERE f_product IS NULL OR f_cart IS NULL OR f_checkout IS NULL OR f_pay IS NULL OR f_order IS NULL
                      OR f_login IS NULL OR f_search IS NULL OR f_address IS NULL OR f_location IS NULL) AS n FROM sessions""")

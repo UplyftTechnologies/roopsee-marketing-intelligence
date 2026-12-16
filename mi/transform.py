@@ -906,7 +906,7 @@ def _run_steps(con, flags_only, note, t0) -> dict:
         con.execute(sql)
         _log(f"{name}: {time.time() - t:.1f}s")
     t = time.time(); note("rebuilding: exclusion hits"); step_hits(con); _log(f"exclusion hits: {time.time() - t:.1f}s")
-    for name, sql in [("sessions", STEP_SESSIONS), ("ad placements", None), ("events_clean", STEP_EVENTS_CLEAN), ("orders_clean", STEP_ORDERS), ("products / order lines", STEP_PRODUCTS), ("meta links", STEP_META), ("ad attribution", ATTRIB_SQL),
+    for name, sql in [("sessions", STEP_SESSIONS), ("ad placements", None), ("events_clean", STEP_EVENTS_CLEAN), ("orders_clean", STEP_ORDERS), ("visit flags", None), ("products / order lines", STEP_PRODUCTS), ("meta links", STEP_META), ("ad attribution", ATTRIB_SQL),
                       ("checkout", STEP_CHECKOUT), ("users_360 / cohorts / campaigns", STEP_USERS), ("pain points", None), ("logins", None), ("roop chats", None), ("deeper analysis", None), ("journeys", None)]:
         t = time.time()
         note(f"rebuilding: {name}")
@@ -914,6 +914,9 @@ def _run_steps(con, flags_only, note, t0) -> dict:
             if flags_only and have_base and con.execute("SELECT count(*) FROM information_schema.tables WHERE table_name = 'session_ads'").fetchall()[0][0]:
                 continue  # exclusion edits never change this table (hidden traffic is applied when it is read)
             sql = placements_sql()
+        if name == "visit flags":
+            from .visit_flags import visit_flags_sql
+            sql = visit_flags_sql()
         if name == "events_clean":
             _drop_any(con, "events_clean")  # older builds stored it as a table
         if name == "journeys":

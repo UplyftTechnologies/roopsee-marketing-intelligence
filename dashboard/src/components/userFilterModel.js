@@ -6,6 +6,12 @@ export const DID = [
   ['product', 'Viewed a product'], ['cart', 'Added to cart'], ['checkout', 'Reached checkout'], ['pay', 'Started payment'], ['order', 'Ordered'],
   ['quiz_start', 'Started the quiz'], ['quiz_done', 'Quiz users', 'Finished the skin quiz'], ['search', 'Searched'],
   ['roop', 'Opened Roop', 'Opened the skin-care assistant'], ['roop_asked', 'Asked Roop a question', 'Sent at least one message to the assistant'],
+  ['blog', 'Read a blog', 'Opened a blog article'], ['blog_done', 'Finished a blog', 'Scrolled to the end of a blog article'],
+  ['oos', 'Saw an out-of-stock product', 'Opened the page of a product that was out of stock'],
+]
+export const REVISITS = [
+  ['returning', 'Returning visitor', 'Visited again on a later day'], ['after_delivery', 'Came back after delivery', 'A new visit after one of their orders was delivered (only orders with a recorded delivery time)'],
+  ['tracking', 'Tracked an order', 'Opened order tracking, order history or the courier tracking button'], ['tracking_link', 'Opened a tracking link', 'Had a visit that started on a /tracking/… page'],
 ]
 export const CONTACT = [['phone', 'Reachable by phone'], ['pincode', 'Chose a delivery pincode'], ['address', 'Saved an address']]
 export const INTERESTS = [
@@ -14,7 +20,7 @@ export const INTERESTS = [
   ['label:coupon_user', 'Coupon users', 'Placed an order with a coupon'], ['label:searcher', 'Searchers', 'Searched three or more times'], ['label:filterer', 'Filter & sort users'], ['label:no_results', 'Hit a search with no results'],
 ]
 const IS = new Set([...CONTACT, ...INTERESTS].map(([id]) => id))
-const SWITCH = Object.fromEntries([...DID, ...CONTACT, ...INTERESTS].map(([id, name]) => [id, name]))
+const SWITCH = Object.fromEntries([...DID, ...REVISITS, ...CONTACT, ...INTERESTS].map(([id, name]) => [id, name]))
 
 export const LISTS = {
   segment: 'Journey stage', account: 'Account', concern: 'Skin concern', age: 'Age', gender: 'Gender', skin: 'Skin type',

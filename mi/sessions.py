@@ -19,7 +19,9 @@ FLAG_LOGIN = "(coalesce(s.f_login, false) OR s.user_id IS NOT NULL)"
 SESSION_FLAGS = {k: f"coalesce({v}, false)" for k, v in {
     "product": "s.f_product", "cart": "s.f_cart", "checkout": "s.f_checkout", "pay": "s.f_pay", "order": FLAG_ORDER,
     "login": FLAG_LOGIN, "login_now": "s.f_login", "quiz": "s.f_quiz_done", "search": "s.f_search", "address": "s.f_address", "location": "s.f_location",
-    "roop": "jy.chat_opened", "roop_asked": "jy.chat_asked"}.items()}
+    "roop": "jy.chat_opened", "roop_asked": "jy.chat_asked",
+    "blog": "jf.f_blog", "blog_done": "jf.f_blog_done", "returning": "jf.f_returning", "after_delivery": "jf.f_after_delivery",  # mi/visit_flags.py
+    "tracking": "jf.f_tracking", "tracking_link": "jf.f_tracking_link", "oos": "jf.f_oos"}.items()}
 
 
 EMAIL = "coalesce(nullif(lower(u.email), ''), o.order_email)"
@@ -47,13 +49,14 @@ ORD_CTE = "WITH o AS (SELECT * FROM session_orders)"  # built once by the transf
 
 SESS_FROM = (" FROM sessions s LEFT JOIN o ON o.session_id = s.session_id LEFT JOIN users_360 u ON u.person_key = coalesce(s.user_id, s.visitor_key)"
              " LEFT JOIN journey_sessions jy ON jy.session_id = s.session_id LEFT JOIN session_attrib sa ON sa.session_id = s.session_id"
+             " LEFT JOIN session_flags jf ON jf.session_id = s.session_id"
              " LEFT JOIN meta_ad_dim ae ON ae.ad_id = sa.ad_id LEFT JOIN session_meta sm ON sm.session_id = s.session_id"
              " LEFT JOIN session_landing_product lp ON lp.session_id = s.session_id LEFT JOIN meta_adset_dim asd ON asd.adset_id = sa.adset_id"
              f" LEFT JOIN ({CAMPAIGN_NAMES_SQL}) cn ON cn.id = coalesce(sm.meta_campaign_id, nullif(s.campaign, '(not set)'))")
 
 
 def _sessions_where(d_from, d_to, include_excluded, search=None, channel=None, only_excluded=False, min_stage=0, has=None, lacks=None, match="any", pincode=None, event=None,
-                    ad=None, adset=None, campaign_id=None, landing_product=None, ad_match=None, region=None, city=None, delivery_state=None, delivery_city=None, pain=None, flow=None):
+                    ad=None, adset=None, campaign_id=None, landing_product=None, ad_match=None, region=None, city=None, delivery_state=None, delivery_city=None, pain=None, flow=None, stock=None):
     w, a = sess_where(d_from, d_to, include_excluded or only_excluded)  # "only hidden" must not be combined with "hide hidden"
     if only_excluded:
         w += " AND s.is_excluded"
@@ -66,6 +69,9 @@ def _sessions_where(d_from, d_to, include_excluded, search=None, channel=None, o
         cond, more = flow_condition(flow, d_from, d_to, include_excluded or only_excluded)
         w += f" AND {cond}"
         a += more
+    if stock:  # met this product while it was out of stock
+        w += " AND s.session_id IN (SELECT session_id FROM stock_views WHERE name = ?)"
+        a.append(stock)
     if min_stage:
         w += " AND s.stage >= ?"
         a.append(min_stage)
@@ -124,11 +130,11 @@ def sessions(date_from: str | None = None, date_to: str | None = None, include_e
              match: str = "any", pincode: str | None = None, event: str | None = None, ad: str | None = None, adset: str | None = None, campaign_id: str | None = None,
              landing_product: str | None = None, ad_match: str | None = None, region: str | None = None, city: str | None = None,
              delivery_state: str | None = None, delivery_city: str | None = None, sort: str = "started_at", direction: str = "desc", limit: int = 50, offset: int = 0,
-             pain: str | None = None, flow: str | None = None):
+             pain: str | None = None, flow: str | None = None, stock: str | None = None):
     """ad / adset / campaign_id / landing_product = only visits that came from that Meta ad, ad set, campaign (exact id or name) or started on that product page.
-    has / lacks = comma lists of: product, cart, checkout, pay, order, login (known user), login_now (logged in during the session), quiz, search, roop (opened the Roop assistant), roop_asked (asked it a question), address (saved a proper address), location (only picked a pincode / location). pincode = comma list of 6-digit pincodes given in the session. match=any|all applies to `has`."""
+    has / lacks = comma lists of: product, cart, checkout, pay, order, login (known user), login_now (logged in during the session), quiz, search, roop (opened the Roop assistant), roop_asked (asked it a question), address (saved a proper address), location (only picked a pincode / location). pincode = comma list of 6-digit pincodes given in the session. match=any|all applies to `has`. stock = a product name: only visits that met it out of stock."""
     spec = pain_filter.parse(pain)
-    w, a = _sessions_where(date_from, date_to, include_excluded, search, channel, only_excluded, min_stage, has, lacks, match, pincode, event, ad, adset, campaign_id, landing_product, ad_match, region, city, delivery_state, delivery_city, spec, flow)
+    w, a = _sessions_where(date_from, date_to, include_excluded, search, channel, only_excluded, min_stage, has, lacks, match, pincode, event, ad, adset, campaign_id, landing_product, ad_match, region, city, delivery_state, delivery_city, spec, flow, stock)
     order = SESSION_SORTS.get(sort, SESSION_SORTS["started_at"])
     d = "ASC" if direction.lower() == "asc" else "DESC"
     total = one(f"{ORD_CTE} SELECT count(*) n {SESS_FROM} WHERE {w}", a)["n"]
@@ -140,12 +146,65 @@ def sessions(date_from: str | None = None, date_to: str | None = None, include_e
     touched = session_products([r["session_id"] for r in rows])
     for r in rows:
         r["products"] = touched.get(r["session_id"], [])
+    if stock or "oos" in _csv(has):  # what each visit found out of stock, and how often
+        seen = _stock_seen([r["session_id"] for r in rows])
+        for r in rows:
+            r["oos"] = seen.get(r["session_id"], [])
     if not spec:
         return {"total": total, "rows": rows}
     why = pain_filter.what_went_wrong(spec, [r["session_id"] for r in rows])
     for r in rows:
         r["pain_why"] = why.get(r["session_id"])
     return {"total": total, "rows": rows, "pain_title": pain_filter.title(spec)}
+
+
+def _stock_seen(session_ids) -> dict:
+    """session id -> [{name, n}], the most seen first."""
+    out: dict = {}
+    if session_ids:
+        for r in q("""SELECT session_id, name, count(*) AS n FROM stock_views WHERE session_id IN (SELECT unnest(?::VARCHAR[]))
+                      GROUP BY 1, 2 ORDER BY n DESC, name""", [list(session_ids)]):
+            out.setdefault(r["session_id"], []).append({"name": r["name"], "n": r["n"]})
+    return out
+
+
+# units that can be sold of each product code, as the website counts them: stock held less expired batches (backend/src/models/productStock.js).
+# A product missing here is not tracked in the inventory.
+_SELLABLE = """sellable AS (
+  SELECT c.product_id AS code, greatest(any_value(st.quantity) - coalesce(sum(b.quantity) FILTER (WHERE b.expiry_date < (now() AT TIME ZONE 'Asia/Kolkata')::DATE), 0), 0) AS units
+  FROM (SELECT DISTINCT product_id, master_id FROM raw_catalog_master WHERE product_id IS NOT NULL AND master_id IS NOT NULL) c
+  JOIN raw_inventory_stock st ON st.product_id = c.master_id LEFT JOIN raw_inventory_batches b ON b.product_id = c.master_id
+  GROUP BY 1)"""
+
+
+@app.get("/api/sessions/stock-products")
+def session_stock_products(date_from: str | None = None, date_to: str | None = None, include_excluded: bool = False, search: str | None = None,
+                           min_stage: int = 0, channel: str | None = None, only_excluded: bool = False, has: str | None = None, lacks: str | None = None,
+                           match: str = "any", pincode: str | None = None, event: str | None = None, ad: str | None = None, adset: str | None = None,
+                           campaign_id: str | None = None, landing_product: str | None = None, ad_match: str | None = None, region: str | None = None,
+                           city: str | None = None, delivery_state: str | None = None, delivery_city: str | None = None, pain: str | None = None, flow: str | None = None):
+    """The products that the visits matching the Sessions filters met out of stock: how often, by how many people, and what happened since.
+    Takes the same filters as /api/sessions, so `visits` of a product is the number of sessions listed when that product is chosen (stock=)."""
+    w, a = _sessions_where(date_from, date_to, include_excluded, search, channel, only_excluded, min_stage, has, lacks, match, pincode, event, ad, adset,
+                           campaign_id, landing_product, ad_match, region, city, delivery_state, delivery_city, pain_filter.parse(pain), flow)
+    rows = q(f"""{ORD_CTE},
+        v AS (SELECT s.session_id, coalesce(s.user_id, s.visitor_key) AS person_key {SESS_FROM} WHERE {w}),
+        seen AS (SELECT x.name, x.brand, x.product_id, x.ts, x.event_name, x.session_id, v.person_key FROM stock_views x JOIN v ON v.session_id = x.session_id),
+        per AS (SELECT name, person_key, count(*) AS n, min(ts) AS first_at FROM seen GROUP BY 1, 2),
+        ids AS (SELECT DISTINCT name, product_id FROM seen WHERE product_id IS NOT NULL),
+        {_SELLABLE},
+        stock AS (SELECT ids.name, sum(sellable.units) AS units FROM ids JOIN sellable ON sellable.code = ids.product_id GROUP BY 1),
+        bought AS (  -- people who ordered this product after they first found it out of stock
+          SELECT DISTINCT per.name, per.person_key FROM per JOIN order_lines l ON l.user_id = per.person_key AND l.ts > per.first_at AND l.is_valid
+          WHERE lower(l.product_name) = lower(per.name) OR EXISTS (SELECT 1 FROM ids WHERE ids.name = per.name AND ids.product_id = l.product_id)),
+        ppl AS (SELECT per.name, count(*) AS people, count(*) FILTER (WHERE per.n >= 2) AS repeat_people,
+                       count(*) FILTER (WHERE nullif(u.phone10, '') IS NOT NULL) AS with_phone, count(b.person_key) AS bought_later
+                FROM per LEFT JOIN users_360 u ON u.person_key = per.person_key LEFT JOIN bought b ON b.name = per.name AND b.person_key = per.person_key GROUP BY 1),
+        ev AS (SELECT name, max(brand) AS brand, count(*) AS views, count(DISTINCT session_id) AS visits, max(ts) AS last_viewed
+               FROM seen GROUP BY 1)
+        SELECT ev.name, ev.brand, ev.views, ev.visits, ppl.people, ppl.repeat_people, ppl.with_phone, ppl.bought_later, ev.last_viewed, stock.units AS stock_now
+        FROM ev JOIN ppl ON ppl.name = ev.name LEFT JOIN stock ON stock.name = ev.name ORDER BY ev.views DESC, ev.visits DESC, ev.name""", a)
+    return {"rows": rows}
 
 
 _CAMPAIGN_OF = "coalesce(sm.meta_campaign_id, nullif(s.campaign, '(not set)'))"  # the campaign of a visit, as the campaign filter matches it
@@ -196,7 +255,8 @@ def session_counts(date_from: str | None = None, date_to: str | None = None, inc
     w, a = sess_where(date_from, date_to, include_excluded)
     r = one(f"""{ORD_CTE} SELECT count(*) AS total,
         count(*) FILTER (WHERE coalesce(s.f_cart, false) AND NOT {FLAG_ORDER}) AS cart_abandoners, count(*) FILTER (WHERE coalesce(s.f_checkout, false) AND NOT {FLAG_ORDER}) AS checkout_abandoners,
-        count(*) FILTER (WHERE {FLAG_LOGIN}) AS logged_in, count(*) FILTER (WHERE {FLAG_ORDER}) AS ordered
+        count(*) FILTER (WHERE {FLAG_LOGIN}) AS logged_in, count(*) FILTER (WHERE {FLAG_ORDER}) AS ordered,
+        count(*) FILTER (WHERE {SESSION_FLAGS['oos']}) AS oos
         {SESS_FROM} WHERE {w}""", a)
     r["channels"] = [x["channel"] for x in q(f"SELECT s.channel, count(*) AS n FROM sessions s WHERE {w} GROUP BY 1 ORDER BY n DESC", a)]
     return r

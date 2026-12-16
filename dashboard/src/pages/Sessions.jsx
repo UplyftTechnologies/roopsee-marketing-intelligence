@@ -8,12 +8,15 @@ import BulkExclude from '../components/BulkExclude'
 import FlagRow from '../components/FlagRow'
 import ShareLink from '../components/ShareLink'
 import { Journey } from '../components/profile'
+import StockViewed from '../components/StockViewed'
 
 // what a session can have done, grouped; each row is a three-way choice: Any / Did / Did not
 const GROUPS = [
-  ['Shopping', [['product', 'Viewed a product'], ['cart', 'Added to cart'], ['checkout', 'Reached checkout'], ['pay', 'Started payment'], ['order', 'Ordered']]],
+  ['Shopping', [['product', 'Viewed a product'], ['cart', 'Added to cart'], ['checkout', 'Reached checkout'], ['pay', 'Started payment'], ['order', 'Ordered'], ['oos', 'Saw an out-of-stock product', 'Opened the page of a product that was out of stock']]],
   ['Account', [['login', 'Known user', 'Logged in during this session or at any other time'], ['login_now', 'Logged in this session']]],
-  ['Engagement', [['quiz', 'Finished the quiz'], ['search', 'Searched']]],
+  ['Engagement', [['quiz', 'Finished the quiz'], ['search', 'Searched'], ['blog', 'Read a blog', 'Opened a blog article'], ['blog_done', 'Finished a blog', 'Scrolled to the end of a blog article']]],
+  ['Revisits', [['returning', 'Returning visitor', 'The same person had visited on an earlier day'], ['after_delivery', 'Came back after delivery', 'A new visit by a buyer after one of their orders was delivered (only orders with a recorded delivery time)'],
+    ['tracking', 'Tracked an order', 'Opened order tracking, order history or the courier tracking button'], ['tracking_link', 'Opened a tracking link', 'A visit that started on a /tracking/… page, as from a message or notification']]],
   ['Roop assistant', [['roop', 'Opened Roop', 'Opened the skin-care assistant'], ['roop_asked', 'Asked Roop a question', 'Sent at least one message to the assistant']]],
   ['Delivery', [['address', 'Saved an address', 'Saved a full address with a valid pincode'], ['location', 'Chose pincode / location', 'Typed a pincode, searched a place, used current location or picked a saved address']]],
 ]
@@ -24,6 +27,7 @@ const PRESETS = [
   ['checkout_abandoners', 'Checkout abandoners', ['checkout'], ['order'], 'any', 'checkout_abandoners'],
   ['logged_in', 'Logged in', ['login'], [], 'any', 'logged_in'],
   ['ordered', 'Ordered', ['order'], [], 'any', 'ordered'],
+  ['oos', 'Out of stock viewed', ['oos'], [], 'any', 'oos'],
 ]
 const STAGE_SHORT = ['Browsed', 'Product', 'Cart', 'Checkout', 'Payment', 'Ordered']
 const TEXT_SORTS = ['name', 'email', 'channel', 'city', 'device', 'campaign', 'adset_name', 'ad_name', 'pincode']
@@ -33,6 +37,8 @@ const same = (a, b) => a.length === b.length && a.every((x) => b.includes(x))
 const AdName = ({ name, id }) => (name
   ? <span className="trunc" style={{ display: 'inline-block', maxWidth: 190, verticalAlign: 'bottom' }} title={id && id !== name && id !== '(not set)' ? `${name}\nid: ${id}` : name}>{name}</span>
   : <span className="muted">–</span>)
+
+const seenText = (r) => (r.oos || []).map((p) => `${p.name} ×${p.n}`).join('; ')
 
 function OrderValue({ r }) {
   if (r.order_value) return <span title={r.order_statuses}><b>{inr(r.order_value)}</b>{r.order_count > 1 ? <span className="muted"> ×{r.order_count}</span> : null}</span>
@@ -70,6 +76,11 @@ export default function Sessions() {
   const [adMatch, setAdMatch] = usePersisted('sessions.ad_match', sh?.adMatch ?? pre.ad_match ?? '', fresh)
   const [pain, setPain] = usePersisted('sessions.pain', sh?.pain ?? pre.pain ?? null, fresh)  // a number clicked on Pain points
   const painKey = pain ? JSON.stringify(pain) : undefined
+  const [stock, setStock] = usePersisted('sessions.stock', sh?.stock ?? '', fresh)  // one product of the Out of stock viewed view
+  const [oosTab, setOosTab] = usePersisted('sessions.oos_tab', sh?.oosTab ?? 'products', fresh)
+  const [stillOut, setStillOut] = usePersisted('sessions.oos_still', sh?.stillOut ?? false, fresh)  // Products: only what is not restocked
+  const oos = has.includes('oos')
+  const products = oos && oosTab === 'products'
   const [flow, setFlow] = usePersisted('sessions.flow', sh?.flow ?? pre.flow ?? null, fresh)  // a line clicked on Shopper flow
   const flowKey = flow ? JSON.stringify(flow) : undefined
   const adList = useApi('/sessions/ads', { campaign_id: campaignId || undefined, adset: adset || undefined })
@@ -98,20 +109,22 @@ export default function Sessions() {
   const counts = useApi('/sessions/counts')
   const filters = {
     search, channel: channel === 'All' ? undefined : channel, has: has.join(',') || undefined, lacks: lacks.join(',') || undefined, match,
-    only_excluded: only === 'excluded' || undefined, pincode: pins || undefined, event: event.trim() || undefined, ad: ad || undefined, adset: adset || undefined, campaign_id: campaignId || undefined, landing_product: landing || undefined, ad_match: adMatch || undefined, region: region || undefined, city: city || undefined, delivery_state: dState || undefined, delivery_city: dCity || undefined, pain: painKey, flow: flowKey, sort: sort.key, direction: sort.dir, limit,
+    only_excluded: only === 'excluded' || undefined, pincode: pins || undefined, event: event.trim() || undefined, ad: ad || undefined, adset: adset || undefined, campaign_id: campaignId || undefined, landing_product: landing || undefined, ad_match: adMatch || undefined, region: region || undefined, city: city || undefined, delivery_state: dState || undefined, delivery_city: dCity || undefined, pain: painKey, flow: flowKey, stock: (oos && stock) || undefined, sort: sort.key, direction: sort.dir, limit,
   }
+  const { sort: _sort, direction: _direction, limit: _limit, stock: _stock, ...productFilters } = filters  // the products list shows every product
   const [offset, setOffset] = usePageOffset('sessions', [filters, f.from, f.to, f.includeExcluded, f.deviceType])
   const s = useApi('/sessions', { ...filters, offset })
-  useEffect(() => { setSel(new Set()) }, [painKey, flowKey, search, channel, has, lacks, match, only, pins, event, ad, adset, campaignId, landing, adMatch, region, city, dState, dCity, sort, limit, f.from, f.to, f.includeExcluded, f.deviceType])
+  useEffect(() => { setSel(new Set()) }, [stock, oosTab, painKey, flowKey, search, channel, has, lacks, match, only, pins, event, ad, adset, campaignId, landing, adMatch, region, city, dState, dCity, sort, limit, f.from, f.to, f.includeExcluded, f.deviceType])
   const activePreset = PRESETS.find(([, , h, l, m]) => same(h, has) && same(l, lacks) && (h.length < 2 || m === match))?.[0]
   const stateOf = (k) => (has.includes(k) ? 'did' : lacks.includes(k) ? 'not' : 'any')
   const setFlag = (k, st) => {
     setHas((h) => (st === 'did' ? [...h.filter((x) => x !== k), k] : h.filter((x) => x !== k)))
     setLacks((l) => (st === 'not' ? [...l.filter((x) => x !== k), k] : l.filter((x) => x !== k)))
   }
-  const clearAll = () => { setFlow(null); setPain(null); setHas([]); setLacks([]); setMatch('all'); setPincode(''); setEvent(''); setAd(''); setAdset(''); setCampaignId(''); setLanding(''); setAdMatch(''); setRegion(''); setCity(''); setDState(''); setDCity(''); setChannel('All'); setSearch(''); setOnly('counted') }
+  const clearAll = () => { setStillOut(false); setStock(''); setFlow(null); setPain(null); setHas([]); setLacks([]); setMatch('all'); setPincode(''); setEvent(''); setAd(''); setAdset(''); setCampaignId(''); setLanding(''); setAdMatch(''); setRegion(''); setCity(''); setDState(''); setDCity(''); setChannel('All'); setSearch(''); setOnly('counted') }
   const painTitle = s.data?.pain_title || 'a pain point'
   const activeChips = [
+    ...(oos && stock ? [{ id: 'stock', text: `Out of stock: ${stock}`, off: () => setStock('') }] : []),
     ...(flow ? [{ id: 'flow', text: `Shopper flow: ${flow.title}`, off: () => setFlow(null) }] : []),
     ...(pain ? [{ id: 'pain', text: `Pain point: ${painTitle}`, off: () => setPain(null) }] : []),
     ...has.map((k) => ({ id: `d-${k}`, text: `Did: ${LABEL[k]}`, off: () => setFlag(k, 'any') })),
@@ -157,12 +170,12 @@ export default function Sessions() {
           Session filters{nFilters ? ` · ${nFilters}` : ''} {panel ? '▴' : '▾'}
         </button>
         {(nFilters > 0 || search) && <button type="button" className="btn" onClick={clearAll}>Clear all</button>}
-        <ShareLink tab="sessions" state={{ search, channel, has, lacks, match, only, pincode, event, ad, adset, campaignId, landing, adMatch, region, city, dState, dCity, pain, flow, sort }} />
+        <ShareLink tab="sessions" state={{ search, channel, has, lacks, match, only, pincode, event, ad, adset, campaignId, landing, adMatch, region, city, dState, dCity, pain, flow, stock, oosTab, stillOut, sort }} />
       </div>
       <div className="chip-row" role="group" aria-label="Quick views">
         <span className="muted" style={{ fontSize: 12 }}>Quick views</span>
         {PRESETS.map(([id, label, h, l, m, key]) => (
-          <button key={id} type="button" className={`chip ${activePreset === id ? 'on' : ''}`} onClick={() => { setHas(h); setLacks(l); setMatch('all') }}>
+          <button key={id} type="button" className={`chip ${activePreset === id ? 'on' : ''}`} onClick={() => { setHas(h); setLacks(l); setMatch('all'); if (id === 'oos') { setStock(''); setOosTab('products'); setStillOut(false) } }}>
             {label}{key && counts.data ? ` (${num(counts.data[key])})` : ''}
           </button>
         ))}
@@ -230,17 +243,22 @@ export default function Sessions() {
           )}
         </Card>
       )}
-      <Loading state={s}>
+      {oos && (
+        <Chips value={oosTab} onChange={(v) => { if (v === 'products') setStock(''); setOosTab(v) }}
+          options={[{ value: 'products', label: 'Products' }, { value: 'visits', label: `Visits${s.data ? ` (${num(s.data.total)})` : ''}` }]} />
+      )}
+      {products && <StockViewed params={productFilters} stillOut={stillOut} onStillOut={setStillOut} onPick={(name) => { setStock(name); setOosTab('visits') }} />}
+      {!products && <Loading state={s}>
         {({ rows, total }) => {
           const chosen = rows.filter((r) => sel.has(r.session_id))
           return (
             <Card title={`${num(total)} sessions`} sub="click a row for the full session · click a column title to sort · tick rows to exclude them in bulk"
-              right={<ExportBtn name="sessions" rows={rows} fields={[...(pain ? [['What went wrong', 'pain_why']] : []), ['Started', 'started_at'], ['Name', 'name'], ['Email', 'email'], ['Phone', 'phone10'], ['Journey', 'key_events'], ['Order value', 'order_value'], ['Channel', 'channel'], ['Campaign', 'campaign_name'], ['Ad set', 'adset_name'], ['Ad', 'ad_name'], ['Campaign tag', 'campaign'], ['City', 'city'], ['Pincode', 'pincode'], ['Device', 'device'], ['Events', 'events'], ['Seconds', 'duration_s'], ['IP', 'ip'], ['Session id', 'session_id']]} />}>
+              right={<ExportBtn name="sessions" rows={rows} fields={[...(pain ? [['What went wrong', 'pain_why']] : []), ...(oos ? [['Out of stock seen', seenText]] : []), ['Started', 'started_at'], ['Name', 'name'], ['Email', 'email'], ['Phone', 'phone10'], ['Journey', 'key_events'], ['Order value', 'order_value'], ['Channel', 'channel'], ['Campaign', 'campaign_name'], ['Ad set', 'adset_name'], ['Ad', 'ad_name'], ['Campaign tag', 'campaign'], ['City', 'city'], ['Pincode', 'pincode'], ['Device', 'device'], ['Events', 'events'], ['Seconds', 'duration_s'], ['IP', 'ip'], ['Session id', 'session_id']]} />}>
               <BulkExclude rows={chosen} noun="sessions" onClear={() => setSel(new Set())} fields={[
                 { label: 'browser', kind: 'visitor_id', get: (r) => r.visitor_key }, { label: 'user account', kind: 'user_id', get: (r) => r.user_id },
                 { label: 'phone number', kind: 'phone', get: (r) => r.phone10 }, { label: 'IP address', kind: 'ip', get: (r) => r.ip }, { label: 'session', kind: 'session_id', get: (r) => r.session_id },
               ]} />
-              <Table key={pain ? 'pain' : 'all'} id={pain ? 'sessions-pain' : COLS_ID} scroll selectable selected={sel} onToggle={toggle} onToggleAll={toggleAll} rowId={(r) => r.session_id}
+              <Table key={pain ? 'pain' : oos ? 'oos' : 'all'} id={pain ? 'sessions-pain' : oos ? 'sessions-oos' : COLS_ID} scroll selectable selected={sel} onToggle={toggle} onToggleAll={toggleAll} rowId={(r) => r.session_id}
                 sort={sort} onSort={(k) => setSort(nextSort(sort, k, TEXT_SORTS))}
                 onRow={(r) => f.go('session', { key: r.session_id })} rowClass={(r) => (r.is_excluded ? 'excluded' : '')} cols={[
                   { label: 'Started', cls: 'nw', sortBy: 'started_at', render: (r) => <>{dt(r.started_at)}{r.is_excluded && <div><Badge tone="bad">excluded</Badge></div>}</> },
@@ -255,6 +273,9 @@ export default function Sessions() {
                     </div>
                   ) },
                   ...(pain ? [{ label: 'What went wrong', render: (r) => <div className="pain-why" title={r.pain_why || ''}>{r.pain_why || <span className="muted">–</span>}</div> }] : []),
+                  ...(oos ? [{ label: 'Out of stock seen', render: (r) => (r.oos?.length
+                    ? <div style={{ minWidth: 200, maxWidth: 280 }} title={seenText(r)}>{r.oos.map((p) => <div key={p.name} className="trunc">{p.name}{p.n > 1 ? <b> ×{p.n}</b> : null}</div>)}</div>
+                    : <span className="muted">–</span>) }] : []),
                   { label: 'Journey', render: (r) => <div style={{ minWidth: 220, maxWidth: 300 }}>{r.key_events ? <Journey keyEvents={r.key_events} /> : <span className="muted">{r.events} event{r.events === 1 ? '' : 's'}, no key action</span>}</div> },
                   { label: 'Stage', cls: 'nw', sortBy: 'stage', render: (r) => <span title={STAGE[r.stage]}><Badge tone={STAGE_TONE[r.stage]}>{STAGE_SHORT[r.stage]}</Badge></span> },
                   { label: 'Order value', num: true, sortBy: 'order_value', render: (r) => <OrderValue r={r} /> },
@@ -283,7 +304,7 @@ export default function Sessions() {
             </Card>
           )
         }}
-      </Loading>
+      </Loading>}
     </>
   )
 }
