@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import { inr, num, useApi, usePersisted } from '../api'
 import { Badge, Card, Chips, ExportBtn, Kpi, Loading, Search, Table } from '../ui'
 import { Thumb } from './prices/common'
+import { ExcelBtn, TABS, TableTab } from './InventoryTables'
 import './Prices.css'
 
 const day = (s) => (s ? new Date(`${s.slice(0, 10)}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '–')
@@ -91,7 +92,7 @@ function StockTab({ data, view, setView }) {
   return (
     <Card title={`${num(rows.length)} of ${num(data.rows.length)} products`}
       sub={`Out of stock and expiring first, then the fastest sellers. Low = ${rules.low_units} units or fewer, or under ${rules.low_cover_days} days of cover at the last ${rules.sales_days} days' pace. Write-offs are not counted as sales.`}
-      right={<ExportBtn rows={rows} fields={fields} name="inventory-stock" />}>
+      right={<><ExcelBtn tables="stock" /> <ExportBtn rows={rows} fields={fields} name="inventory-stock" /></>}>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginBottom: 10 }}>
         <Search value={search} onChange={setSearch} placeholder="Search product, brand or ID" />
         {select('All brands', brand, setBrand, uniq(data.rows, 'brand'))}
@@ -142,7 +143,7 @@ function BatchesTab({ data }) {
     ['Days to expiry', 'days_to_expiry'], ['Shop flag', 'expiry_alert'], ['Procured', 'procured_on'], ['Received', (r) => r.received_at?.slice(0, 16).replace('T', ' ')], ['Barcode', 'barcode']]
   return (
     <Card title={`${num(rows.length)} batches`} sub="Every lot received, soonest expiry first. “Shop flag” is the near-expiry alert already set in the shop's inventory system."
-      right={<ExportBtn rows={rows} fields={fields} name="inventory-batches" />}>
+      right={<><ExcelBtn tables="batches" /> <ExportBtn rows={rows} fields={fields} name="inventory-batches" /></>}>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginBottom: 10 }}>
         <Search value={search} onChange={setSearch} placeholder="Search product, brand, ID or barcode" />
       </div>
@@ -178,7 +179,7 @@ function MovementsTab({ data }) {
   return (
     <Card title={`${num(rows.length)} movements`}
       sub={data.movements_total > data.movements.length ? `The newest ${num(data.movements.length)} of ${num(data.movements_total)}. Newest first.` : 'Every purchase, sale and write-off, newest first.'}
-      right={<ExportBtn rows={rows} fields={fields} name="inventory-movements" />}>
+      right={<><ExcelBtn tables="movements" /> <ExportBtn rows={rows} fields={fields} name="inventory-movements" /></>}>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginBottom: 10 }}>
         <Search value={search} onChange={setSearch} placeholder="Search product, brand, ID or order" />
       </div>
@@ -207,14 +208,18 @@ function InventoryPage({ data }) {
         <Kpi label="Not selling" value={num(kpis.idle)} note={`in stock, no sale in ${rules.sales_days} days`} onClick={open('idle')} />
       </div>
       <nav className="pi-tabs" aria-label="Inventory view">
-        {[['stock', 'Stock'], ['batches', 'Batches & expiry'], ['moves', 'Movements']].map(([key, label]) => (
+        {[['stock', 'Stock'], ['batches', 'Batches & expiry'], ['moves', 'Movements'], ...TABS.map((t) => [t.tab, t.label])].map(([key, label]) => (
           <button type="button" key={key} className={tab === key ? 'on' : ''} aria-pressed={tab === key} onClick={() => setTab(key)}>{label}</button>
         ))}
       </nav>
-      {data.as_of && <div className="pi-sub" style={{ margin: '8px 0' }}>Stock as last changed {when(data.as_of)} · as of the last Refresh</div>}
+      <div className="pi-sub" style={{ margin: '8px 0', display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}>
+        {data.as_of && <span>Stock as last changed {when(data.as_of)} · as of the last Refresh</span>}
+        <ExcelBtn>Download all tables (Excel)</ExcelBtn>
+      </div>
       {tab === 'stock' && <StockTab data={data} view={view} setView={setView} />}
       {tab === 'batches' && <BatchesTab data={data} />}
       {tab === 'moves' && <MovementsTab data={data} />}
+      {TABS.filter((t) => t.tab === tab).map((t) => <TableTab key={t.tab} info={t} />)}
     </>
   )
 }

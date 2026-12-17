@@ -31,12 +31,16 @@ SMALL_TABLES = {  # raw table -> (supabase table, columns to select)
     "raw_inventory_stock": ("store_inventory", None),  # optional, like the two below: a key without access to them must not stop the refresh
     "raw_inventory_batches": ("inventory_batches", None),
     "raw_inventory_movements": ("inventory_movements", None),
+    "raw_inventory_takes": ("website_order_batch_takes", None),
     "raw_chat_logs": ("assistant_chat_logs", None),  # optional: a key without access to it must not stop the refresh
     # master catalog has columns like "Product-id" / "Product Name": alias them to snake_case in the request
     "raw_catalog_master": ("master_products",
                            'product_id:"Product-id",product_name:"Product Name",brand:Brand,category_l1:"Category L1",'
                            'category_l2:"Category L2",mrp:MRP,selling_price:"Selling Price",sku_size:"SKU Size",product_link:"Product Link",'
-                           'bar_code,images:Images,master_id:id'),  # size / link / barcode feed the Price intelligence tab; the sheet's hand-typed competitor prices are not pulled
+                           'bar_code,images:Images,master_id:id,sheet_created_at:created_at,qt:QT,skin_type:"Skin Type",skin_concern:"Skin Concern",'
+                           'description:"Product Description",ingredients:Ingredients,primary_ingredients:"Primary Ingredients",'
+                           'secondary_ingredients:"Secondary Ingredients",rating:Rating,nykaa_price:"Nykaa Price",tira_price:"Tira Price",'
+                           'broadway_price:"Broadway Price",expiry_date:"Expiry Date"'),  # size / link / barcode feed the Price intelligence tab; the rest is for the Inventory page's Product sheet tab (the hand-typed competitor prices are shown there only)
 }
 
 
@@ -128,7 +132,7 @@ def extract_events(con, progress=None) -> int:
     return n
 
 
-OPTIONAL = {"raw_chat_logs", "raw_inventory_stock", "raw_inventory_batches", "raw_inventory_movements"}
+OPTIONAL = {"raw_chat_logs", "raw_inventory_stock", "raw_inventory_batches", "raw_inventory_movements", "raw_inventory_takes"}
 
 
 def extract_small(con, progress=None, only=None) -> None:
@@ -148,6 +152,8 @@ def extract_small(con, progress=None, only=None) -> None:
                     params["order"] = "id.asc"
                 elif raw == "raw_inventory_stock":  # one row per product
                     params["order"] = "product_id.asc"
+                elif raw == "raw_inventory_takes":  # no id column: a fixed order keeps the pages from overlapping
+                    params["order"] = "order_id.asc,batch_id.asc"
                 try:
                     page = sb.select(src, params)
                 except RuntimeError as exc:

@@ -129,9 +129,16 @@ ad types come from the creative (`mi/meta_map.py`). Both axes have a Log / Linea
 
 Stock on hand, every batch with its expiry, and the ledger of purchases, sales and write-offs. The refresh copies Supabase's `store_inventory`, `inventory_batches` and
 `inventory_movements` (read only; the page is as fresh as the last Refresh) and joins them to the catalog by `master_products.id` (kept as `raw_catalog_master.master_id`,
-so one Refresh after upgrading is needed for product names). The page, `mi/inventory.py`, has three tabs: Stock, Batches & expiry and Movements, with CSV export.
+so one Refresh after upgrading is needed for product names). The page, `mi/inventory.py`, has the tabs Stock, Batches & expiry and Movements (with CSV export), then the export-layout tabs below.
 The limits (low stock: 2 units or under 7 days of cover; expiring: 90 days; sales window: 30 days) are `INVENTORY_RULES` at the top of `mi/inventory.py`.
 Write-offs are ledger rows of type `sale` with source `writeoff`: shown on their own, never counted as sales. How each number is worked out is on the Data dictionary page.
+
+**More tables, in the layout of the production exports** (`mi/inventory_tables.py`; the same columns as the files in `prod_exports`, read from the Refresh like the rest):
+**Purchases** and **Sales & write-offs** (the movements joined to the product sheet and to a batch: the product's one batch whose expiry date, procured date and barcode equal the
+ones the movement carries, blank when none or several fit), **Unit movements** (every movement split into one row per unit, whatever its quantity, with the stock before and after
+that unit) and **Product sheet** (all 25 columns of `master_products`, including the hand-typed Nykaa / Tira / Broadway prices, which no page uses for pricing). Each tab, and the
+three above, has **Download Excel**, and **Download all tables (Excel)** gives one workbook with a sheet per table. The Excel files are built on the server (`openpyxl`),
+hold every row (the screen is cut at 20,000) and ignore the filters on screen. A Refresh is needed once to pull the extra product-sheet columns and `website_order_batch_takes`. `tests/test_inventory_tables.py` checks them.
 
 ## Merchant Center (Catalog & pricing → Merchant Center)
 

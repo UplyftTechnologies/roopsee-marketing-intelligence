@@ -45,6 +45,11 @@ RAW_SCHEMAS = {
         "category_l2": "VARCHAR", "mrp": "DOUBLE", "selling_price": "DOUBLE",
         "sku_size": "VARCHAR", "product_link": "VARCHAR", "bar_code": "VARCHAR", "images": "VARCHAR",
         "master_id": "BIGINT",  # the sheet row's number: the inventory tables point at products with it
+        # the rest of the sheet, for the Inventory page's Product sheet tab and its Excel download
+        "sheet_created_at": "TIMESTAMPTZ", "qt": "DOUBLE", "skin_type": "VARCHAR", "skin_concern": "VARCHAR", "description": "VARCHAR", "ingredients": "VARCHAR",
+        "primary_ingredients": "VARCHAR", "secondary_ingredients": "VARCHAR", "rating": "DOUBLE",
+        "nykaa_price": "DOUBLE", "tira_price": "DOUBLE", "broadway_price": "DOUBLE",  # typed by hand in the sheet; no page uses them for pricing
+        "expiry_date": "DATE",
     },
     # Stock held (Inventory page): what is on the shelf now, each batch received, and the ledger of every purchase / sale / write-off.
     "raw_inventory_stock": {"product_id": "BIGINT", "quantity": "BIGINT", "updated_at": "TIMESTAMPTZ"},
@@ -56,6 +61,8 @@ RAW_SCHEMAS = {
         "id": "BIGINT", "product_id": "BIGINT", "type": "VARCHAR", "quantity": "BIGINT", "stock_after": "BIGINT", "created_at": "TIMESTAMPTZ",
         "source": "VARCHAR", "order_id": "VARCHAR", "expiry_date": "DATE", "procured_on": "DATE", "barcode": "VARCHAR",
     },
+    # which batch each website order took its units from (shown in the Sales & write-offs tab)
+    "raw_inventory_takes": {"order_id": "VARCHAR", "batch_id": "BIGINT", "quantity": "BIGINT"},
     # Roop (the skin assistant) chats. Only the columns the dashboard needs: prompt_messages / raw_response (fine-tuning data) are never pulled.
     "raw_chat_logs": {
         "id": "VARCHAR", "created_at": "TIMESTAMPTZ", "conversation_id": "VARCHAR", "user_id": "VARCHAR", "guest_session_id": "VARCHAR", "intent": "VARCHAR",

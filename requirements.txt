@@ -10,3 +10,5 @@ uvicorn[standard]==0.54.0
 pytz==2026.6
 # competitor price reading (Price intelligence tab): public product pages, fetched with a browser-like connection
 scrapling[fetchers]==0.5.1
+# Excel downloads on the Inventory page
+openpyxl==3.1.5
