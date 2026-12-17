@@ -340,6 +340,11 @@ tr.lv-live td:first-child { box-shadow: inset 3px 0 0 var(--good); }
 .lv-facts span { display: block; font-size: 11px; color: var(--text-muted); margin-bottom: 1px; }
 .lv-facts b { font-size: 14px; }
 .lv-fact-wide { flex: 1 1 auto; }
+.lv-live { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+.lv-live.warn { color: var(--warn, #b45309); }
+tr.row-new > td { animation: rowNew 4s ease-out; }
+@keyframes rowNew { from { background: color-mix(in srgb, var(--accent, #2563eb) 22%, transparent); } to { background: transparent; } }
+@media (prefers-reduced-motion: reduce) { tr.row-new > td { animation: none; } }
 .lv-tl { overflow: auto; min-height: 0; margin-top: 8px; }
 
 /* Merchant Center page */
@@ -358,3 +363,6 @@ tr.lv-live td:first-child { box-shadow: inset 3px 0 0 var(--good); }
 .kpis.gmc-tiles { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
 .rt-type { margin-left: auto; }
 tr.gmc-you td { background: var(--surface-2); font-weight: 600; }
+
+.kv .kv-group { grid-column: 1 / -1; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; margin-top: 8px; padding-bottom: 2px; border-bottom: 1px solid var(--border); }
+.kv .kv-group:first-child { margin-top: 0; }

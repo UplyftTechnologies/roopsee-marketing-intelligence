@@ -88,20 +88,73 @@ function useOtherDays(dates, today, internal) {
   return [of, read]
 }
 
-/** Pop-up with the session's events, the same table as the Sessions page (generic name, technical name, Details, Raw data, groups and search). */
-function SessionPopup({ s, date, onClose }) {
+const IDLE_POLL_S = 60  // a session with no event for 5 minutes is asked about only now and then
+const FRESH_MS = 4000   // how long a new row stays highlighted
+const at = (e) => Date.parse(e.at)
+
+/** The events already shown plus those just received: same event (id) once, oldest first (a late event slots in where it happened). null when nothing is new. */
+function mergeEvents(have, got) {
+  const ids = new Set(have.map((e) => e.id))
+  const add = got.filter((e) => !ids.has(e.id))
+  if (!add.length) return null
+  return { events: [...have, ...add].sort((x, y) => at(x) - at(y)), added: add.map((e) => e.id) }
+}
+
+/** Pop-up with the session's events, the same table as the Sessions page (generic name, technical name, Details, Raw data, groups and search).
+ *  While today is live it asks for the events after the last one it has, every `secs` seconds, and adds them to the table. */
+function SessionPopup({ s, date, following, secs, now, onClose }) {
   const [events, setEvents] = useState(null)
   const [err, setErr] = useState('')
+  const [fresh, setFresh] = useState(null)
+  const [syncedAt, setSyncedAt] = useState(0)
+  const [stale, setStale] = useState(false)  // the last attempt to update failed; what is shown is still right up to the last good one
+  const have = useRef(null)
+  have.current = events
+  const asking = useRef(false)
+  const gone = useRef(false)
+  const fadeTimer = useRef(0)
+  const sid = s.session_id
   useEffect(() => {
     let off = false
-    api('/realtime/session', { params: { session_id: s.session_id, date: date || undefined } }).then((d) => { if (!off) setEvents(d.events) }).catch((e) => { if (!off) setErr(e.message) })
-    return () => { off = true }
-  }, [s.session_id, date])
+    gone.current = false
+    setEvents(null); setErr(''); setFresh(null); setStale(false)
+    api('/realtime/session', { params: { session_id: sid, date: date || undefined } }).then((d) => { if (!off) { setEvents(d.events); setSyncedAt(Date.now()) } }).catch((e) => { if (!off) setErr(e.message) })
+    return () => { off = true; gone.current = true; clearTimeout(fadeTimer.current) }
+  }, [sid, date])
+  const poll = useCallback(async () => {
+    const cur = have.current
+    if (!cur || asking.current) return
+    asking.current = true
+    try {
+      const d = await api('/realtime/session', { params: { session_id: sid, after: cur.length ? cur[cur.length - 1].at : undefined } })
+      if (gone.current) return
+      setSyncedAt(Date.now()); setStale(false)
+      const m = d.incremental ? mergeEvents(have.current, d.events) : { events: d.events, added: [] }
+      if (!m) return
+      setEvents(m.events)
+      if (m.added.length) {
+        setFresh(new Set(m.added))
+        clearTimeout(fadeTimer.current)
+        fadeTimer.current = setTimeout(() => setFresh(null), FRESH_MS)
+      }
+    } catch { if (!gone.current) setStale(true) } finally { asking.current = false }
+  }, [sid])
+  const every_ms = (s.live ? secs : Math.max(secs, IDLE_POLL_S)) * 1000
+  useEffect(() => {  // only today, with Live on and the browser tab in view
+    if (!following) return undefined
+    const t = setInterval(() => { if (!document.hidden) poll() }, every_ms)
+    const vis = () => { if (!document.hidden) poll() }
+    document.addEventListener('visibilitychange', vis)
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', vis) }
+  }, [following, every_ms, poll])
   useEffect(() => {
     const key = (e) => { if (e.key === 'Escape') onClose() }
     document.addEventListener('keydown', key)
     return () => document.removeEventListener('keydown', key)
   }, [onClose])
+  const status = !syncedAt || date ? null
+    : !following ? 'Live updates are off. Turn Live on to follow this visit.'
+      : `${stale ? 'Could not refresh, trying again' : `Updating every ${every(every_ms / 1000)}`} · updated ${ago((now - syncedAt) / 1000)}`
   return createPortal(
     <div className="lv-back" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <div className="card lv-modal" role="dialog" aria-modal="true" aria-label="Session events">
@@ -109,6 +162,7 @@ function SessionPopup({ s, date, onClose }) {
           <div>
             <div style={{ fontSize: 17 }}><b>{s.who}</b> {s.live && <Badge tone="good">live</Badge>}</div>
             <div className="muted" style={{ fontSize: 12.5, marginTop: 2 }}>{[s.device, s.place, s.source].filter(Boolean).join(' · ')}</div>
+            {status && <div className={`lv-live${stale || !following ? ' warn' : ''}`} role="status">{status}</div>}
           </div>
           <button type="button" className="btn small" autoFocus onClick={onClose}>Close</button>
         </div>
@@ -119,7 +173,7 @@ function SessionPopup({ s, date, onClose }) {
           <div className="lv-fact-wide"><span>Progress</span><Steps n={s.stage} /></div>
         </div>
         <div className="lv-tl">
-          {err ? <div className="muted">{err}</div> : !events ? <div className="muted">Loading events…</div> : <SessionEventsTable events={events} />}
+          {err ? <div className="muted">{err}</div> : !events ? <div className="muted">Loading events…</div> : <SessionEventsTable events={events} follow={following} fresh={fresh} />}
         </div>
       </div>
     </div>, document.body)
@@ -356,7 +410,7 @@ export default function RealTime() {
                 { label: 'Session id', hidden: true, cls: 'mono nw', render: (r) => r.session_id },
               ]} />
           </Card>
-          {open && shown.sessions.find((r) => r.session_id === open) && <SessionPopup s={shown.sessions.find((r) => r.session_id === open)} date={date} onClose={() => setOpen(null)} />}
+          {open && shown.sessions.find((r) => r.session_id === open) && <SessionPopup s={shown.sessions.find((r) => r.session_id === open)} date={date} following={live && !date} secs={secs} now={now} onClose={() => setOpen(null)} />}
         </>
       )}
     </>

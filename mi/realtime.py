@@ -566,7 +566,7 @@ def session_events(rows: list[dict]) -> list[dict]:
         path = _path(e["page"])
         score, note = match_score(flat)
         amount = flat.get("cartTotal") or flat.get("grand_total")
-        out.append({"at": e["ts"].astimezone(IST).isoformat(), "event_name": e["name"], "event_key": key, "page_type": _page_type(path), "path": path,
+        out.append({"id": e["id"], "at": e["ts"].astimezone(IST).isoformat(), "event_name": e["name"], "event_key": key, "page_type": _page_type(path), "path": path,
                     "product_name": flat.get("productName") or flat.get("item_name"), "brand": flat.get("brand") or flat.get("item_brand"),
                     "amount": amount, "search_term": flat.get("search_term"), "city_n": e["city"], "ip": e["ip"], "order_id": flat.get("order_id"),
                     "details": _event_details(r.get("value"), x, key in _CART_STEPS), "raw": _raw_record({**{k: v for k, v in r.items() if k != "extra_data"}, "x": x}),
@@ -574,10 +574,22 @@ def session_events(rows: list[dict]) -> list[dict]:
     return out
 
 
+def _parse_after(text: str | None) -> datetime | None:
+    """The timestamp the popup already has events up to (a "+" in an offset can arrive as a space). Unreadable means: send everything."""
+    if not text:
+        return None
+    try:
+        return datetime.fromisoformat(text.strip().replace(" ", "+")).astimezone(timezone.utc)
+    except ValueError:
+        return None
+
+
 @app.get("/api/realtime/session")
-def realtime_session(session_id: str, date: str | None = None):
+def realtime_session(session_id: str, date: str | None = None, after: str | None = None):
     """One session's events, in the same shape as the Sessions page. Read straight from Supabase for this one session, so the page keeps no payloads in memory.
-    For an earlier date only that day's events are returned, to match the row that was clicked."""
+    For an earlier date only that day's events are returned, to match the row that was clicked.
+    after = the time of the newest event the pop-up already shows (today only): only events from OVERLAP before it are read, so a pop-up that is kept
+    open can ask again every few seconds cheaply. The page merges them by event id."""
     day = _parse_day(date)
     st = refresh() if day is None else past_day(day)
     with _lock:
@@ -585,16 +597,19 @@ def realtime_session(session_id: str, date: str | None = None):
     missing = "No events for this session on that day"
     if not known:
         raise HTTPException(404, missing)
+    since = _parse_after(after) if day is None else None
     sb = ReadOnlySupabase()
     query = {"select": "*", "order": "created_at.asc,id.asc", "limit": 3000}
     if day is not None:
         query["created_at"] = _between(*_bounds(day))
+    elif since is not None:
+        query["created_at"] = _between(since - OVERLAP, None)
     rows = sb.select("event_log", {**query, "session_id": f"eq.{session_id}"})
     if not rows:  # the session id lives only in the payload for these events
         try:
             rows = sb.select("event_log", {**query, "extra_data->>sessionId": f"eq.{session_id}"})
         except Exception:
             rows = []
-    if not rows:
+    if not rows and since is None:
         raise HTTPException(404, missing)
-    return {"session_id": session_id, "events": session_events(rows)}
+    return {"session_id": session_id, "incremental": since is not None, "events": session_events(rows)}

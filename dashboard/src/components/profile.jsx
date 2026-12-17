@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { KEY_LABEL, dt, tod } from '../api'
 import { Badge, Card, Table } from '../ui'
 import { useQuickExclude } from '../shared'
@@ -108,13 +108,54 @@ function RawData({ e, panelRef }) {
   )
 }
 
-/** Name / value pairs, one per line. */
+
+/** Every field of an event's stored record as name / value pairs, the same information the Raw data view holds (nothing hidden, nothing cut short).
+ *  Payload fields first (group 'Event data'), then the record's own columns (group 'Event record'). */
+const human = (k) => String(k).replace(/[_\s]+/g, ' ').replace(/(?<=[a-z])(?=[A-Z])/g, ' ').trim().replace(/^./, (c) => c.toUpperCase())
+const shownValue = (v) => (v === null || v === undefined || v === '' ? '–' : typeof v === 'string' ? v : String(v))
+function leaves(v, path, out) {
+  if (Array.isArray(v)) {
+    if (v.every((x) => x === null || typeof x !== 'object')) out.push({ path, v: v.length ? v.map(shownValue).join(', ') : '–' })
+    else v.forEach((x, i) => leaves(x, [...path, `#${i + 1}`], out))
+  } else if (v && typeof v === 'object') {
+    const keys = Object.keys(v)
+    if (!keys.length) out.push({ path, v: '–' })
+    keys.forEach((k) => leaves(v[k], [...path, k], out))
+  } else out.push({ path, v: shownValue(v) })
+}
+export function allFields(raw) {
+  if (!raw) return []
+  const { extra_data: x, ...columns } = raw
+  const data = []
+  if (x && typeof x === 'object' && !Array.isArray(x)) {
+    const { rawBody, ...top } = x
+    leaves(top, [], data)
+    if (rawBody && typeof rawBody === 'object') {  // the tracker repeats part of the payload in rawBody: show a field once when both copies agree
+      const have = new Map(data.map((d) => [d.path.join('\u0000'), d.v]))
+      const inner = []
+      leaves(rawBody, [], inner)
+      for (const d of inner) {
+        const id = d.path.join('\u0000')
+        if (have.has(id)) { if (have.get(id) !== d.v) data.push({ path: ['rawBody', ...d.path], v: d.v }) } else data.push(d)
+      }
+    }
+  } else if (x !== undefined && x !== null) data.push({ path: ['extra_data'], v: shownValue(typeof x === 'string' ? x : JSON.stringify(x)) })
+  const record = []
+  leaves(columns, [], record)
+  const tag = (list, group) => list.map((d) => ({ k: d.path.map(human).join(' › '), v: d.v, group }))
+  return [...tag(data, 'Event data'), ...tag(record, 'Event record')]
+}
+
+/** Name / value pairs, one per line (a row with a new `group` starts under that heading). */
 function Pairs({ rows }) {
-  return <dl className="kv">{rows.map((d, i) => <Fragment key={`${d.k}-${i}`}><dt>{d.k}</dt><dd>{d.v}</dd></Fragment>)}</dl>
+  return <dl className="kv">{rows.map((d, i) => <Fragment key={`${d.k}-${i}`}>{d.group && d.group !== rows[i - 1]?.group && <dt className="kv-group">{d.group}</dt>}<dt>{d.k}</dt><dd>{d.v}</dd></Fragment>)}</dl>
 }
 
 /** The session's events as a table, the way the roopsee.com admin analytics shows them: # · Time · Gap · Page · What happened · Detail, with group chips and counts. */
-export function SessionEventsTable({ events, query, onQuery }) {
+export function SessionEventsTable({ events, query, onQuery, follow = false, fresh }) {
+  // follow: the events of a live session keep arriving. New rows are added without moving the list, and the list follows them only when it was already at the bottom.
+  const box = useRef(null)
+  const atEnd = useRef(true)
   const [cat, setCat] = useState('all')
   const [tech, setTech] = useState(true)
   const [own, setOwn] = useState('')
@@ -142,6 +183,21 @@ export function SessionEventsTable({ events, query, onQuery }) {
   }, [events])
   const words = useMemo(() => norm(q).split(' ').filter(Boolean), [q])
   const rows = useMemo(() => all.filter((r) => (cat === 'all' || r.cat === cat) && (!words.length || matches(r.e, words))), [all, cat, words])
+  const resetKey = `${cat}|${words.join(' ')}|${follow ? '' : events?.length ?? 0}|${all[0]?.e.at ?? ''}`  // a live list is not reset to the top by a new row
+  useEffect(() => {
+    if (!follow) return undefined
+    const el = box.current?.querySelector('.table-wrap.scroll')
+    if (!el) return undefined
+    const upd = () => { atEnd.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 48 }
+    upd()
+    el.addEventListener('scroll', upd, { passive: true })
+    return () => el.removeEventListener('scroll', upd)
+  }, [follow, events?.length])  // the table box is drawn again when the list first has rows
+  useLayoutEffect(() => {
+    if (!follow || !atEnd.current) return
+    const el = box.current?.querySelector('.table-wrap.scroll')
+    if (el) el.scrollTop = el.scrollHeight
+  }, [follow, rows.length])
   if (!events || !events.length) return <div className="empty">No events recorded</div>
   const counts = {}
   for (const r of all) counts[r.cat] = (counts[r.cat] || 0) + 1
@@ -150,12 +206,12 @@ export function SessionEventsTable({ events, query, onQuery }) {
     setOpen((p) => ({ ...p, [n]: next }))
     setRawTarget(next === 'raw' ? n : null)
   }
-  const pairs = (e) => (e.params?.length ? e.params : e.details || [])
+  const pairs = (e) => { const all = allFields(e.raw); return all.length ? all : e.params?.length ? e.params : e.details || [] }  // Details holds all that Raw data does
   const button = (n, what, text) => (
     <button type="button" className={`row-btn no-copy${open[n] === what ? ' on' : ''}`} onClick={() => toggle(n, what)} aria-expanded={open[n] === what}>{text}</button>
   )
   return (
-    <div>
+    <div ref={box}>
       <div className="tl-tools">
         {[{ id: 'all', label: 'All', n: all.length }, ...CATS.filter((c) => counts[c.id]).map((c) => ({ ...c, n: counts[c.id] }))].map((c) => (
           <button key={c.id} type="button" className={`chip ${cat === c.id ? 'on' : ''}`} onClick={() => setCat(c.id)}>{c.label} <b>{c.n}</b></button>
@@ -167,7 +223,7 @@ export function SessionEventsTable({ events, query, onQuery }) {
         <span className="muted">{rows.length === all.length ? `${all.length} events` : `${rows.length} of ${all.length} events`}</span>
         {(words.length > 0 || cat !== 'all') && <button type="button" className="btn small" onClick={() => { setQ(''); setCat('all') }}>Clear</button>}
       </div>
-      <Table scroll rows={rows} empty="No event matches." rowClass={(r) => (r.e.event_key ? 'key-row' : '')}
+      <Table scroll rows={rows} resetKey={resetKey} empty="No event matches." rowClass={(r) => `${r.e.event_key ? 'key-row' : ''}${fresh?.has(r.e.id) ? ' row-new' : ''}`.trim()}
         expanded={(r) => (open[r.n] === 'prices' && r.e.products ? <div className="ev-panel"><div className="muted" style={{ marginBottom: 6 }}>Compare the price of:</div>{r.e.products.map((p) => <div key={p.product_id}><button type="button" className="row-btn" onClick={() => setCompare({ ...p, at: r.e.at })}>{p.name}</button></div>)}</div> : open[r.n] === 'raw' ? <RawData e={r.e} panelRef={r.n === rawTarget ? rawPanel : null} /> : open[r.n] === 'details' ? <div className="ev-panel"><Pairs rows={pairs(r.e)} /></div> : null)} cols={[
         { label: '#', cls: 'muted', render: (r) => r.n },
         { label: 'Time', cls: 'nw', render: (r) => tod(r.e.at) },

@@ -77,6 +77,39 @@ class Sessions(unittest.TestCase):
         for field in ("details", "params", "score", "path", "amount", "search_term"):
             self.assertIn(field, got[0])
 
+    def test_the_popup_asks_only_for_what_is_new(self):
+        asked = []
+
+        class Fake:
+            def select(self, table, params):
+                asked.append(dict(params))
+                return [row("c", 30, "add_to_cart", page="https://roopsee.com/products/serum", extra={"productName": "Serum"})]
+        known = {"events": {"a": {"session": "s1"}}, "as_of": T0, "error": None}
+        after = (T0 + timedelta(seconds=20)).astimezone(realtime.IST).isoformat()
+        with patch.object(realtime, "refresh", return_value=known), patch.object(realtime, "ReadOnlySupabase", Fake):
+            got = realtime.realtime_session("s1", after=after)
+            full = realtime.realtime_session("s1")
+        self.assertEqual(asked[0]["created_at"], f"gte.{(T0 + timedelta(seconds=20) - realtime.OVERLAP).isoformat()}")
+        self.assertNotIn("created_at", asked[1])
+        self.assertTrue(got["incremental"])
+        self.assertFalse(full["incremental"])
+        self.assertEqual([e["id"] for e in got["events"]], ["c"])  # every event carries its id, so the page can merge without doubles
+
+    def test_a_popup_with_nothing_new_gets_an_empty_list_not_an_error(self):
+        class Fake:
+            def select(self, table, params):
+                return []
+        known = {"events": {"a": {"session": "s1"}}, "as_of": T0, "error": None}
+        with patch.object(realtime, "refresh", return_value=known), patch.object(realtime, "ReadOnlySupabase", Fake):
+            self.assertEqual(realtime.realtime_session("s1", after=T0.isoformat())["events"], [])
+            with self.assertRaises(realtime.HTTPException):
+                realtime.realtime_session("s1")
+
+    def test_after_is_read_also_when_the_plus_became_a_space(self):
+        self.assertEqual(realtime._parse_after("2026-12-09T15:30:00 05:30"), T0)
+        self.assertIsNone(realtime._parse_after("nonsense"))
+        self.assertIsNone(realtime._parse_after(None))
+
     def test_campaign_adset_and_ad_names_from_the_link(self):
         dims = {"ads": {"111": {"ad_id": "111", "name": "Serum Reel", "adset_id": "22", "campaign_id": "9", "spend": 5},
                         "112": {"ad_id": "112", "name": "New Sales Ad", "adset_id": "22", "campaign_id": "9", "spend": 1},
