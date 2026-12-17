@@ -121,29 +121,42 @@ NEEDS = {"stock": "raw_inventory_stock", "batches": "raw_inventory_batches", "mo
          "sales": "raw_inventory_movements", "units": "raw_inventory_movements", "sheet": "raw_catalog_master"}
 
 
-def table_sql(key: str, limit: int | None = None) -> str:
+# The sourcing sheet's values (mi/sourcing.py), added after the export's own columns when asked for, to the tables that are about products.
+SOURCING_COLUMNS = [("Source MRP", "ps.source_mrp"), ("Sourcing price pp", "ps.sourcing_price_pp"), ("Brand Sourcing", "ps.brand_sourcing")]
+WITH_SOURCING = {"stock", "purchases", "sales", "units", "sheet"}
+
+
+def columns_of(key: str, sourcing: bool = False) -> list[tuple[str, str]]:
+    return TABLES[key]["columns"] + (SOURCING_COLUMNS if sourcing and key in WITH_SOURCING else [])
+
+
+def table_sql(key: str, limit: int | None = None, sourcing: bool = False) -> str:
     t = TABLES[key]
-    cols = ", ".join(f'{expr} AS "{name}"' for name, expr in t["columns"])
-    sql = f"WITH {', '.join(t['with'])} SELECT {cols} FROM {t['from']}"
+    add = sourcing and key in WITH_SOURCING
+    cols = ", ".join(f'{expr} AS "{name}"' for name, expr in columns_of(key, sourcing))
+    sql = f"WITH {', '.join(t['with'])} SELECT {cols} FROM {t['from']}" + (" LEFT JOIN product_sourcing ps ON ps.product_id = m.product_id" if add else "")
     if t.get("where"):
         sql += f" WHERE {t['where']}"
     sql += f" ORDER BY {t['order']}"
     return sql + (f" LIMIT {int(limit)}" if limit else "")
 
 
-def read_table(key: str, limit: int | None = None) -> list[dict]:
+def read_table(key: str, limit: int | None = None, sourcing: bool = False) -> list[dict]:
     if key not in TABLES:
         raise HTTPException(404, f"No inventory table called {key!r}")
-    return q(table_sql(key, limit))
+    if sourcing:
+        from .sourcing import ensure
+        ensure()
+    return q(table_sql(key, limit, sourcing))
 
 
 @app.get("/api/inventory/table/{key}")
-def inventory_table(key: str):
-    """One table of the Inventory page: its columns (the export headers) and rows, up to MAX_ROWS."""
+def inventory_table(key: str, sourcing: bool = False):
+    """One table of the Inventory page: its columns (the export headers) and rows, up to MAX_ROWS. sourcing = add Source MRP, Sourcing price pp and Brand Sourcing."""
     if key not in TABLES:
         raise HTTPException(404, f"No inventory table called {key!r}")
-    rows = read_table(key, MAX_ROWS + 1)
-    return {"key": key, "title": TABLES[key]["title"], "file": TABLES[key]["file"], "columns": [c for c, _ in TABLES[key]["columns"]],
+    rows = read_table(key, MAX_ROWS + 1, sourcing)
+    return {"key": key, "title": TABLES[key]["title"], "file": TABLES[key]["file"], "columns": [c for c, _ in columns_of(key, sourcing)],
             "rows": rows[:MAX_ROWS], "truncated": len(rows) > MAX_ROWS}
 
 
@@ -167,7 +180,7 @@ def _sheet_name(title: str, used: set) -> str:
     return name
 
 
-def build_workbook(keys: list[str]) -> bytes:
+def build_workbook(keys: list[str], sourcing: bool = False) -> bytes:
     """One workbook, one sheet per table: bold frozen header, filters, real dates and numbers, widths to fit."""
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill
@@ -176,8 +189,8 @@ def build_workbook(keys: list[str]) -> bytes:
     wb.remove(wb.active)
     used: set = set()
     for key in keys:
-        rows = read_table(key)
-        cols = [c for c, _ in TABLES[key]["columns"]]
+        rows = read_table(key, sourcing=sourcing)
+        cols = [c for c, _ in columns_of(key, sourcing)]
         ws = wb.create_sheet(_sheet_name(TABLES[key]["title"], used))
         ws.append(cols)
         for r in rows:
@@ -203,12 +216,12 @@ def build_workbook(keys: list[str]) -> bytes:
 
 
 @app.get("/api/inventory/export.xlsx")
-def inventory_export(tables: str = ""):
-    """The tables as one Excel workbook (all of them, or the comma-separated keys asked for), whole and not filtered."""
+def inventory_export(tables: str = "", sourcing: bool = False):
+    """The tables as one Excel workbook (all of them, or the comma-separated keys asked for), whole and not filtered. sourcing = with the three sourcing columns."""
     keys = [k for k in (tables.split(",") if tables else ORDER) if k]
     bad = [k for k in keys if k not in TABLES]
     if bad or not keys:
         raise HTTPException(400, f"Unknown inventory table: {', '.join(bad) or '(none asked for)'}")
     name = TABLES[keys[0]]["file"] if len(keys) == 1 else "RoopseeInventory"
-    return Response(build_workbook(keys), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    return Response(build_workbook(keys, sourcing), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f'attachment; filename="{name}-{datetime.now():%Y-%m-%d}.xlsx"'})

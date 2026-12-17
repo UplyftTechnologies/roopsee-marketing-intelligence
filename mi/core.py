@@ -32,6 +32,8 @@ async def lifespan(app: FastAPI):
         presets.init(CON)
         from . import prices  # competitor price tables (user data, never dropped by a rebuild)
         prices.price_init(CON)
+        from . import sourcing  # Source MRP / Sourcing price pp per product (user data, never dropped by a rebuild)
+        sourcing.init(CON)
     yield
     CON.close()
 

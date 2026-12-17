@@ -1,8 +1,9 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { inr, num, useApi, usePersisted } from '../api'
 import { Badge, Card, Chips, ExportBtn, Kpi, Loading, Search, Table } from '../ui'
 import { Thumb } from './prices/common'
 import { ExcelBtn, TABS, TableTab } from './InventoryTables'
+import SourcingImport from './SourcingImport'
 import './Prices.css'
 
 const day = (s) => (s ? new Date(`${s.slice(0, 10)}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '–')
@@ -40,7 +41,7 @@ const select = (label, value, set, options) => (
   </select>
 )
 
-function StockTab({ data, view, setView }) {
+function StockTab({ data, view, setView, sourcing }) {
   const { rules } = data
   const [search, setSearch] = usePersisted('inventory.search', '')
   const [brand, setBrand] = usePersisted('inventory.brand', '')
@@ -80,6 +81,11 @@ function StockTab({ data, view, setView }) {
     { label: 'Selling price', key: 'price', num: true, render: (r) => inr(r.price) },
     { label: 'Last sale', sortBy: (r) => r.last_sale || '', render: (r) => day(r.last_sale) },
     { label: 'Last purchase', sortBy: (r) => r.last_purchase || '', render: (r) => day(r.last_purchase) },
+    ...(sourcing ? [
+      { label: 'Source MRP', key: 'source_mrp', num: true, render: (r) => inr(r.source_mrp) },
+      { label: 'Sourcing price pp', key: 'sourcing_pp', num: true, render: (r) => inr(r.sourcing_pp) },
+      { label: 'Brand Sourcing', key: 'brand_sourcing', render: (r) => r.brand_sourcing || '–' },
+    ] : []),
     { label: 'Written off', key: 'written_off', num: true, hidden: true, render: (r) => num(r.written_off) },
     { label: 'Category', key: 'category', hidden: true },
     { label: 'Product ID', key: 'product_id', cls: 'mono nw', hidden: true },
@@ -87,12 +93,13 @@ function StockTab({ data, view, setView }) {
   const fields = [['Product id', 'product_id'], ['Product', 'name'], ['Brand', 'brand'], ['Category', 'category'], ['Size', 'size'], ['Status', (r) => STATUS[r.status].label],
     ['In stock', 'stock'], [`Sold (last ${rules.sales_days} days)`, 'sold'], ['Days of cover', 'days_cover'], ['Batches', 'batches'], ['Next expiry', 'next_expiry'],
     ['Units expiring', 'expiring_units'], ['Units expired', 'expired_units'], ['Stock value', 'value'], ['Selling price', 'price'], ['Written off', 'written_off'],
-    ['Last sale', (r) => r.last_sale?.slice(0, 10)], ['Last purchase', (r) => r.last_purchase?.slice(0, 10)]]
+    ['Last sale', (r) => r.last_sale?.slice(0, 10)], ['Last purchase', (r) => r.last_purchase?.slice(0, 10)],
+    ...(sourcing ? [['Source MRP', 'source_mrp'], ['Sourcing price pp', 'sourcing_pp'], ['Brand Sourcing', 'brand_sourcing']] : [])]
 
   return (
     <Card title={`${num(rows.length)} of ${num(data.rows.length)} products`}
       sub={`Out of stock and expiring first, then the fastest sellers. Low = ${rules.low_units} units or fewer, or under ${rules.low_cover_days} days of cover at the last ${rules.sales_days} days' pace. Write-offs are not counted as sales.`}
-      right={<><ExcelBtn tables="stock" /> <ExportBtn rows={rows} fields={fields} name="inventory-stock" /></>}>
+      right={<><ExcelBtn tables="stock" sourcing={sourcing} /> <ExportBtn rows={rows} fields={fields} name="inventory-stock" /></>}>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginBottom: 10 }}>
         <Search value={search} onChange={setSearch} placeholder="Search product, brand or ID" />
         {select('All brands', brand, setBrand, uniq(data.rows, 'brand'))}
@@ -191,8 +198,10 @@ function MovementsTab({ data }) {
   )
 }
 
-function InventoryPage({ data }) {
+function InventoryPage({ data, reload, version }) {
   const [tab, setTab] = usePersisted('inventory.tab', 'stock')
+  const [sourcing, setSourcing] = usePersisted('inventory.sourcing', true)  // show Source MRP, Sourcing price pp and Brand Sourcing
+  const [importing, setImporting] = useState(false)
   const [view, setView] = usePersisted('inventory.view', '')
   const { kpis, rules } = data
   const open = (v) => () => { setView(v); setTab('stock') }
@@ -214,17 +223,22 @@ function InventoryPage({ data }) {
       </nav>
       <div className="pi-sub" style={{ margin: '8px 0', display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}>
         {data.as_of && <span>Stock as last changed {when(data.as_of)} · as of the last Refresh</span>}
-        <ExcelBtn>Download all tables (Excel)</ExcelBtn>
+        <ExcelBtn sourcing={sourcing}>Download all tables (Excel)</ExcelBtn>
+        <button type="button" className="btn small" onClick={() => setImporting(true)}>Import sourcing sheet</button>
+        <label className="toggle" title="Show Source MRP, Sourcing price pp and Brand Sourcing in the Stock, Purchases, Sales & write-offs, Unit movements and Product sheet tabs, and in their Excel files">
+          <input type="checkbox" checked={sourcing} onChange={(e) => setSourcing(e.target.checked)} /> Sourcing columns</label>
       </div>
-      {tab === 'stock' && <StockTab data={data} view={view} setView={setView} />}
+      {importing && <SourcingImport onClose={() => setImporting(false)} onSaved={reload} />}
+      {tab === 'stock' && <StockTab data={data} view={view} setView={setView} sourcing={sourcing} />}
       {tab === 'batches' && <BatchesTab data={data} />}
       {tab === 'moves' && <MovementsTab data={data} />}
-      {TABS.filter((t) => t.tab === tab).map((t) => <TableTab key={t.tab} info={t} />)}
+      {TABS.filter((t) => t.tab === tab).map((t) => <TableTab key={t.tab} info={t} sourcing={sourcing} version={version} />)}
     </>
   )
 }
 
 export default function Inventory() {
-  const state = useApi('/inventory', {}, { scoped: false })
-  return <Loading state={state}>{(data) => <InventoryPage data={data} />}</Loading>
+  const [version, setVersion] = useState(0)  // raised when the sourcing sheet was saved or undone: every table is read again
+  const state = useApi('/inventory', { v: version || undefined }, { scoped: false })
+  return <Loading state={state}>{(data) => <InventoryPage data={data} version={version} reload={() => setVersion((n) => n + 1)} />}</Loading>
 }

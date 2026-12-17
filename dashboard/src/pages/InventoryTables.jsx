@@ -14,7 +14,7 @@ export const TABS = [
   { tab: 'sheet', key: 'sheet', label: 'Product sheet', sub: 'The whole product sheet (master_products), as in Supabase. The Nykaa, Tira and Broadway prices are typed by hand in the sheet: no page uses them for pricing.' },
 ]
 
-const MONEY = /(^|\.)(MRP|Selling Price|Nykaa Price|Tira Price|Broadway Price)$/
+const MONEY = /(^|\.)(MRP|Selling Price|Nykaa Price|Tira Price|Broadway Price|Source MRP|Sourcing price pp)$/
 const ID = /(^|\.)(id|product_id|movement_id|unit_no)$/
 const LONG = /Description|Ingredients|Images|Product Link/
 const PREFIX = [[/^master_data\./, 'Sheet · '], [/^inventory_batches\./, 'Batch · '], [/^inventory_movements\./, 'Movement · ']]
@@ -40,14 +40,15 @@ function cell(v, h) {
 }
 
 /** Downloads tables as an Excel file built on the server (all rows, not what the filters leave on screen). */
-export function ExcelBtn({ tables, children, small = true }) {
+export function ExcelBtn({ tables, children, small = true, sourcing = false }) {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const go = async () => {
     setBusy(true)
     setErr('')
     try {
-      const res = await fetch(`/api/inventory/export.xlsx${tables ? `?tables=${encodeURIComponent(tables)}` : ''}`)
+      const qs = [tables ? `tables=${encodeURIComponent(tables)}` : '', sourcing ? 'sourcing=1' : ''].filter(Boolean).join('&')
+      const res = await fetch(`/api/inventory/export.xlsx${qs ? `?${qs}` : ''}`)
       if (!res.ok) throw new Error((await res.text()).slice(0, 160) || `Error ${res.status}`)
       const url = URL.createObjectURL(await res.blob())
       const a = document.createElement('a')
@@ -65,7 +66,7 @@ export function ExcelBtn({ tables, children, small = true }) {
   )
 }
 
-function TableCard({ info, d }) {
+function TableCard({ info, d, sourcing }) {
   const k = info.key
   const [search, setSearch] = usePersisted(`inventory.${k}.search`, '')
   const [kind, setKind] = usePersisted(`inventory.${k}.kind`, '')
@@ -81,7 +82,7 @@ function TableCard({ info, d }) {
   const fields = d.columns.map((h) => [h, (r) => r[h]])
   return (
     <Card title={`${num(rows.length)}${rows.length === d.rows.length ? '' : ` of ${num(d.rows.length)}`} rows`} sub={info.sub}
-      right={<><ExcelBtn tables={k} /> <ExportBtn rows={rows} fields={fields} name={`inventory-${k}`} /></>}>
+      right={<><ExcelBtn tables={k} sourcing={sourcing} /> <ExportBtn rows={rows} fields={fields} name={`inventory-${k}`} /></>}>
       {d.truncated && <div className="banner err" role="note">Only the first {num(d.rows.length)} rows are shown. The Excel file has every row.</div>}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginBottom: 10 }}>
         <Search value={search} onChange={setSearch} placeholder="Search any column" />
@@ -95,7 +96,7 @@ function TableCard({ info, d }) {
 }
 
 /** One of the tables of TABS, read from the server when its tab is opened. */
-export function TableTab({ info }) {
-  const state = useApi(`/inventory/table/${info.key}`, {}, { scoped: false })
-  return <Loading state={state}>{(d) => <TableCard info={info} d={d} />}</Loading>
+export function TableTab({ info, sourcing = false, version = 0 }) {
+  const state = useApi(`/inventory/table/${info.key}`, { sourcing: sourcing ? 1 : undefined, v: version || undefined }, { scoped: false })  // v: read again after an import
+  return <Loading state={state}>{(d) => <TableCard info={info} d={d} sourcing={sourcing} />}</Loading>
 }

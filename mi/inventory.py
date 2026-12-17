@@ -6,6 +6,7 @@ Write-offs are recorded in the ledger as a sale whose source is "writeoff": they
 """
 from .core import app, q
 from .products import TEST_PRODUCT_ID, _image_url
+from .sourcing import ensure
 
 # What the page treats as low, expiring and selling. Change them here (the page reads them from the response).
 INVENTORY_RULES = {"low_units": 2, "low_cover_days": 7, "expiry_days": 90, "sales_days": 30}
@@ -45,6 +46,7 @@ def _status(row: dict) -> str:
 
 @app.get("/api/inventory")
 def inventory_report():
+    ensure()  # the table of the sourcing sheet's values (Source MRP ...) exists
     s, b, m = INVENTORY_RULES["sales_days"], INVENTORY_RULES["expiry_days"], INVENTORY_MOVEMENT_LIMIT
     products = q(f"""
         WITH {_CATALOG},
@@ -72,8 +74,8 @@ def inventory_report():
                bat.next_expiry, coalesce(bat.near_batches, 0) AS near_batches, date_diff('day', {_TODAY}, bat.next_expiry) AS days_to_expiry,
                coalesce(bat.expired_units, 0) AS expired_units, coalesce(bat.expiring_units, 0) AS expiring_units, coalesce(bat.undated_units, 0) AS undated_units,
                coalesce(mv.sold, 0) AS sold, coalesce(mv.sold_all, 0) AS sold_all, coalesce(mv.written_off, 0) AS written_off, mv.last_purchase, mv.last_sale,
-               c.pid IS NOT NULL AS in_catalog
-        FROM ids i LEFT JOIN catalog c ON c.pid = i.pid LEFT JOIN stock st ON st.pid = i.pid LEFT JOIN bat ON bat.pid = i.pid LEFT JOIN mv ON mv.pid = i.pid
+               c.pid IS NOT NULL AS in_catalog, ps.source_mrp, ps.sourcing_price_pp AS sourcing_pp, ps.brand_sourcing
+        FROM ids i LEFT JOIN catalog c ON c.pid = i.pid LEFT JOIN product_sourcing ps ON ps.product_id = c.code LEFT JOIN stock st ON st.pid = i.pid LEFT JOIN bat ON bat.pid = i.pid LEFT JOIN mv ON mv.pid = i.pid
         WHERE coalesce(c.code, '') <> ?
         ORDER BY name""", [TEST_PRODUCT_ID])
     for r in products:

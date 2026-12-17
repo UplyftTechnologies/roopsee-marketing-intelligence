@@ -140,6 +140,12 @@ that unit) and **Product sheet** (all 25 columns of `master_products`, including
 three above, has **Download Excel**, and **Download all tables (Excel)** gives one workbook with a sheet per table. The Excel files are built on the server (`openpyxl`),
 hold every row (the screen is cut at 20,000) and ignore the filters on screen. A Refresh is needed once to pull the extra product-sheet columns and `website_order_batch_takes`. `tests/test_inventory_tables.py` checks them.
 
+**Sourcing sheet (Source MRP, Sourcing price pp, Brand Sourcing)** (`mi/sourcing.py`): **Import sourcing sheet** (Inventory page) fills the two prices from a `.csv` or `.xlsx` sheet by its `Product UID`
+(the product sheet's `Product-id`). A code that is not there but is there without its last number (`…/34/01/07` -> `…/34/01`) goes to that product. Codes that still match nothing are listed
+for you to map to a product or skip (remembered for the next sheet, a suggestion is only shown); a product on several rows with different values is not filled until you pick a row.
+Nothing is saved before **Save**, and **Undo last import** puts the values back. They are kept in the local `product_sourcing` table (a rebuild never drops it, nothing goes to Supabase).
+Brand Sourcing is a column that stays empty for now. The **Sourcing columns** switch shows them in Stock, Purchases, Sales & write-offs, Unit movements and Product sheet, and in their Excel files. `tests/test_sourcing.py` checks it.
+
 ## Merchant Center (Catalog & pricing → Merchant Center)
 
 Traffic from Google (ads or free listings, compared with the period before), competitors, popular products, your prices against Google's benchmark, and product status. Read only. It needs a Google Cloud service account added to your Merchant Center account and `GMC_ACCOUNT_ID` in `.env`: see [docs/google-merchant.md](docs/google-merchant.md).
