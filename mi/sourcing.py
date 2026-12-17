@@ -10,6 +10,7 @@ Nothing is saved by a preview. Saving can be undone (the last import).
 """
 import base64
 import csv
+import difflib
 import io
 import re
 from collections import defaultdict
@@ -29,7 +30,7 @@ DDL = [
        import_id BIGINT, updated_at TIMESTAMP)""",
     "CREATE TABLE IF NOT EXISTS sourcing_imports (import_id BIGINT PRIMARY KEY, saved_at TIMESTAMP, file VARCHAR, products INTEGER, added INTEGER, changed INTEGER, undone BOOLEAN)",
     """CREATE TABLE IF NOT EXISTS sourcing_undo (import_id BIGINT, product_id VARCHAR, had_row BOOLEAN, prev_source_mrp DOUBLE, prev_sourcing_price_pp DOUBLE,
-       prev_import_id BIGINT, prev_updated_at TIMESTAMP)""",
+       prev_import_id BIGINT, prev_updated_at TIMESTAMP, prev_brand_sourcing VARCHAR)""",
     "CREATE TABLE IF NOT EXISTS sourcing_aliases (uid VARCHAR PRIMARY KEY, product_id VARCHAR, saved_at TIMESTAMP)",  # product_id NULL = skip this code
 ]
 MAX_BYTES = 8_000_000
@@ -45,6 +46,7 @@ BRAND_SOURCING = {"brand sourcing"}
 def init(con) -> None:
     for ddl in DDL:
         con.execute(ddl)
+    con.execute("ALTER TABLE sourcing_undo ADD COLUMN IF NOT EXISTS prev_brand_sourcing VARCHAR")  # added after the table was first made
 
 
 def ensure() -> None:
@@ -105,7 +107,8 @@ def _header(h) -> str:
 
 
 def parse_sheet(name: str, data_b64: str) -> dict:
-    """The sheet's rows: {uid, source_mrp, sourcing_pp, name, brand, date, unit, row}, and what was found."""
+    """The sheet's rows: {uid, source_mrp, sourcing_pp, brand_sourcing, name, brand, date, unit, row}, and what was found.
+    mode 'product': keyed by Product UID. mode 'brand': no Product UID, but a Brand column and Brand Sourcing (then `uid` is the brand)."""
     try:
         raw = base64.b64decode(data_b64, validate=False)
     except Exception:
@@ -117,38 +120,50 @@ def parse_sheet(name: str, data_b64: str) -> dict:
     if not rows:
         raise HTTPException(400, "The file has no rows.")
     head = [_header(h) for h in rows[0]]
+    found = ", ".join(str(h).strip() for h in rows[0] if str(h).strip())
 
     def col(names):
         return next((i for i, h in enumerate(head) if h in names), None)
-    iu, im, ip = col(UID), col(SOURCE_MRP), col(SOURCING_PP)
-    missing = [label for label, i in (("Product UID", iu), ("Source MRP", im), ("Sourcing price pp", ip)) if i is None]
-    if missing:
-        raise HTTPException(400, f"Column(s) not found: {', '.join(missing)}. The first row has: {', '.join(str(h).strip() for h in rows[0] if str(h).strip())}.")
+    iu, im, ip, ibs, ib = col(UID), col(SOURCE_MRP), col(SOURCING_PP), col(BRAND_SOURCING), col(CONTEXT["brand"])
+    mode = "product" if iu is not None else "brand" if ib is not None and ibs is not None else None
+    if mode is None:
+        raise HTTPException(400, f"Column not found: Product UID (or a Brand column together with Brand Sourcing). The first row has: {found}.")
+    if mode == "brand":
+        im = ip = None  # prices belong to a product, not to a brand
+    if im is None and ip is None and ibs is None:
+        raise HTTPException(400, f"None of Source MRP, Sourcing price pp or Brand Sourcing was found. The first row has: {found}.")
+    key = iu if mode == "product" else ib
     ctx = {k: col(v) for k, v in CONTEXT.items()}
     out, bad, blank_uid = [], 0, 0
     for n, r in enumerate(rows[1:], 2):
         get = lambda i: (str(r[i]).strip() if i is not None and i < len(r) and r[i] is not None else "")  # noqa: E731
-        uid = get(iu)
+        uid = get(key)
         if not uid:
             blank_uid += 1
             continue
-        m, ok1 = _number(r[im] if im < len(r) else None)
-        p, ok2 = _number(r[ip] if ip < len(r) else None)
+        m, ok1 = _number(r[im] if im is not None and im < len(r) else None)
+        p, ok2 = _number(r[ip] if ip is not None and ip < len(r) else None)
         bad += (not ok1) + (not ok2)
-        out.append({"row": n, "uid": uid, "source_mrp": m, "sourcing_pp": p, **{k: get(i).replace("\n", " ") for k, i in ctx.items()}})
-    ignored = [str(h).strip() for h in rows[0] if _header(h) in BRAND_SOURCING]
-    return {"rows": out, "bad_numbers": bad, "blank_uid": blank_uid, "ignored": ignored,
-            "columns": {"uid": str(rows[0][iu]).strip(), "source_mrp": str(rows[0][im]).strip(), "sourcing_pp": str(rows[0][ip]).strip()}}
+        out.append({"row": n, "uid": uid, "source_mrp": m, "sourcing_pp": p, "brand_sourcing": get(ibs).replace("\n", " ") or None,
+                    **{k: get(i).replace("\n", " ") for k, i in ctx.items()}})
+    ignored = [str(rows[0][i]).strip() for i in ((col(SOURCE_MRP), col(SOURCING_PP)) if mode == "brand" else ()) if i is not None]
+    cols = {"uid": str(rows[0][key]).strip(), "source_mrp": str(rows[0][im]).strip() if im is not None else None,
+            "sourcing_pp": str(rows[0][ip]).strip() if ip is not None else None, "brand_sourcing": str(rows[0][ibs]).strip() if ibs is not None else None}
+    return {"mode": mode, "rows": out, "bad_numbers": bad, "blank_uid": blank_uid, "ignored": ignored, "columns": cols}
 
 
 # ---------------------------------------------------------------- matching
-def _catalog() -> dict[str, str]:
-    rows = q("SELECT product_id, any_value(product_name) AS name FROM raw_catalog_master WHERE product_id IS NOT NULL AND product_id <> ? GROUP BY 1", [TEST_PRODUCT_ID])
-    return {r["product_id"]: r["name"] for r in rows}
+def _catalog() -> dict[str, dict]:
+    rows = q("SELECT product_id, any_value(product_name) AS name, any_value(brand) AS brand FROM raw_catalog_master WHERE product_id IS NOT NULL AND product_id <> ? GROUP BY 1", [TEST_PRODUCT_ID])
+    return {r["product_id"]: {"name": r["name"], "brand": r["brand"] or ""} for r in rows}
 
 
 def _trim(uid: str) -> str:
     return "/".join(uid.split("/")[:-1])
+
+
+def _brand_key(b: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", str(b).lower()).strip()
 
 
 def _closest(uid: str, ids) -> list[str]:
@@ -168,10 +183,25 @@ def saved_aliases() -> dict[str, str | None]:
     return {r["uid"]: r["product_id"] for r in q("SELECT uid, product_id FROM sourcing_aliases")}
 
 
+def _count(n: int) -> str:
+    return f"{n} product{'' if n == 1 else 's'}"
+
+
+FIELDS = ("source_mrp", "sourcing_pp", "brand_sourcing")
+
+
 def build_preview(parsed: dict, mapping: dict | None = None) -> dict:
-    """What the sheet would do. `mapping` = codes the user mapped (a product id) or skipped (None) on this screen; remembered ones are used too."""
+    """What the sheet would do. `mapping` = codes (or brands) the user mapped to a product (or brand) or skipped (None) on this screen; remembered ones are used too."""
     ensure()
     cat = _catalog()
+    names = {k: v["name"] for k, v in cat.items()}
+    by_brand: dict[str, list] = defaultdict(list)  # brand mode: the products of each brand
+    brand_names: dict[str, str] = {}
+    for pid, c in cat.items():
+        if c["brand"]:
+            by_brand[_brand_key(c["brand"])].append(pid)
+            brand_names.setdefault(_brand_key(c["brand"]), c["brand"])
+    by_brand_mode = parsed["mode"] == "brand"
     lower = {k.lower(): k for k in cat}
     remembered = saved_aliases()
     alias = {**remembered, **(mapping or {})}
@@ -180,57 +210,69 @@ def build_preview(parsed: dict, mapping: dict | None = None) -> dict:
     empty = 0
     for r in parsed["rows"]:
         uid = r["uid"]
-        if r["source_mrp"] is None and r["sourcing_pp"] is None:
+        if all(r[f] is None for f in FIELDS):
             empty += 1
             continue
-        target, how = None, None
-        if uid in cat:
-            target, how = uid, "exact"
+        targets, how = [], None
+        if by_brand_mode:
+            if _brand_key(uid) in by_brand:
+                targets, how = by_brand[_brand_key(uid)], "brand"
+        elif uid in cat:
+            targets, how = [uid], "exact"
         elif uid.lower() in lower:
-            target, how = lower[uid.lower()], "exact"
+            targets, how = [lower[uid.lower()]], "exact"
         elif _trim(uid) in cat:
-            target, how = _trim(uid), "trimmed"
-        if target is None:
+            targets, how = [_trim(uid)], "trimmed"
+        if not targets:
             a = attention.setdefault(uid, {"uid": uid, "rows": [], "suggestion": None, "alternatives": [], "choice": None, "remembered": False})
-            a["rows"].append({k: r[k] for k in ("row", "name", "brand", "date", "source_mrp", "sourcing_pp")})
-            if uid in alias and (alias[uid] is None or alias[uid] in cat):
-                a["choice"] = alias[uid] if alias[uid] else "skip"
+            a["rows"].append({k: r[k] for k in ("row", "name", "brand", "date", *FIELDS)})
+            v = alias.get(uid, "-")
+            ok = v is None or (_brand_key(v) in by_brand if by_brand_mode and v else v in cat)
+            if uid in alias and ok:
+                a["choice"] = v if v else "skip"
                 a["remembered"] = uid in remembered and uid not in (mapping or {})
-                if alias[uid] is not None:
-                    target, how = alias[uid], "mapped"
-        if target is not None:
-            by_product[target].append({**r, "how": how})
+                if v is not None:
+                    targets, how = (by_brand[_brand_key(v)] if by_brand_mode else [v]), "mapped"
+        for t in targets:
+            by_product[t].append({**r, "how": how})
     for a in attention.values():
-        near = _closest(a["uid"], cat)
-        a["alternatives"] = [{"product_id": k, "name": cat[k]} for k in near]
-        a["suggestion"] = a["alternatives"][0] if near else None
+        if by_brand_mode:
+            near = difflib.get_close_matches(_brand_key(a["uid"]), list(by_brand), n=4, cutoff=0.8)
+            a["alternatives"] = [{"product_id": brand_names[k], "name": _count(len(by_brand[k]))} for k in near]
+        else:
+            a["alternatives"] = [{"product_id": k, "name": names[k]} for k in _closest(a["uid"], cat)]
+        a["suggestion"] = a["alternatives"][0] if a["alternatives"] else None
         a["name"] = next((x["name"] for x in a["rows"] if x["name"]), "")
         a["brand"] = next((x["brand"] for x in a["rows"] if x["brand"]), "")
-    existing = {r["product_id"]: r for r in q("SELECT product_id, source_mrp, sourcing_price_pp FROM product_sourcing")}
+    existing = {r["product_id"]: r for r in q("SELECT product_id, source_mrp, sourcing_price_pp, brand_sourcing FROM product_sourcing")}
     ready, choose = [], []
-    for pid, rows in sorted(by_product.items(), key=lambda kv: cat[kv[0]] or ""):
+    for pid, rows in sorted(by_product.items(), key=lambda kv: names[kv[0]] or ""):
         ex = existing.get(pid)
-        cur = {"source_mrp": ex["source_mrp"], "sourcing_pp": ex["sourcing_price_pp"]} if ex else None
+        cur = {"source_mrp": ex["source_mrp"], "sourcing_pp": ex["sourcing_price_pp"], "brand_sourcing": ex["brand_sourcing"]} if ex else None
         combos: dict[tuple, list] = {}
         for r in rows:
-            combos.setdefault((r["source_mrp"], r["sourcing_pp"]), []).append(r)
-        info = {"product_id": pid, "name": cat[pid], "existing": cur, "rows": len(rows), "trimmed": sorted({r["uid"] for r in rows if r["how"] == "trimmed"}),
-                "mapped": sorted({r["uid"] for r in rows if r["how"] == "mapped"})}
+            combos.setdefault(tuple(r[f] for f in FIELDS), []).append(r)
+        info = {"product_id": pid, "name": names[pid], "existing": cur, "rows": len(rows), "trimmed": sorted({r["uid"] for r in rows if r["how"] == "trimmed"}),
+                "mapped": sorted({r["uid"] for r in rows if r["how"] == "mapped"}), "brand": cat[pid]["brand"]}
         if len(combos) == 1:
-            (m, p), = combos
-            new = {"source_mrp": m if m is not None else (cur or {}).get("source_mrp"), "sourcing_pp": p if p is not None else (cur or {}).get("sourcing_pp")}
+            (vals,), = [combos]
+            new = {f: (v if v is not None else (cur or {}).get(f)) for f, v in zip(FIELDS, vals)}
             info.update(new=new, change="new" if cur is None else "same" if new == cur else "changed")
             ready.append(info)
         else:
-            info["options"] = [{"i": i, "source_mrp": m, "sourcing_pp": p, "rows": [{k: x[k] for k in ("uid", "date", "name", "row")} for x in xs]}
-                               for i, ((m, p), xs) in enumerate(sorted(combos.items(), key=lambda kv: (kv[0][0] is None, kv[0][0] or 0, kv[0][1] or 0)))]
+            def sort_key(kv):
+                return tuple((v is None, v if v is not None else 0) if not isinstance(v, str) else (False, v) for v in kv[0])
+            info["options"] = [{"i": i, **dict(zip(FIELDS, vals)), "rows": [{k: x[k] for k in ("uid", "date", "name", "row")} for x in xs]}
+                               for i, (vals, xs) in enumerate(sorted(combos.items(), key=sort_key))]
             choose.append(info)
-    return {"rows": len(parsed["rows"]), "columns": parsed["columns"], "ignored": parsed["ignored"], "bad_numbers": parsed["bad_numbers"], "blank_uid": parsed["blank_uid"],
-            "no_values": empty, "ready": ready, "choose": choose, "attention": sorted(attention.values(), key=lambda a: a["uid"]),
+    catalog = ([{"product_id": brand_names[k], "name": _count(len(v))} for k, v in sorted(by_brand.items())] if by_brand_mode
+               else [{"product_id": k, "name": v} for k, v in sorted(names.items(), key=lambda kv: kv[1] or "")])
+    return {"mode": parsed["mode"], "rows": len(parsed["rows"]), "columns": parsed["columns"], "ignored": parsed["ignored"], "bad_numbers": parsed["bad_numbers"],
+            "blank_uid": parsed["blank_uid"], "no_values": empty, "ready": ready, "choose": choose, "attention": sorted(attention.values(), key=lambda a: a["uid"]),
             "counts": {"products": len(by_product), "new": sum(1 for x in ready if x["change"] == "new"), "changed": sum(1 for x in ready if x["change"] == "changed"),
                        "same": sum(1 for x in ready if x["change"] == "same"), "choose": len(choose), "attention": len(attention),
                        "trimmed_rows": sum(len(x["trimmed"]) for x in ready + choose)},
-            "catalog": [{"product_id": k, "name": v} for k, v in sorted(cat.items(), key=lambda kv: kv[1] or "")]}
+            "catalog": catalog}
 
 
 class SheetIn(BaseModel):
@@ -261,9 +303,8 @@ def sourcing_apply(body: ApplyIn):
             unpicked += 1
             continue
         cur = x["existing"] or {}
-        new = {"source_mrp": opt["source_mrp"] if opt["source_mrp"] is not None else cur.get("source_mrp"),
-               "sourcing_pp": opt["sourcing_pp"] if opt["sourcing_pp"] is not None else cur.get("sourcing_pp")}
-        if new != {"source_mrp": cur.get("source_mrp"), "sourcing_pp": cur.get("sourcing_pp")}:
+        new = {f: (opt[f] if opt[f] is not None else cur.get(f)) for f in FIELDS}
+        if new != {f: cur.get(f) for f in FIELDS}:
             write[x["product_id"]] = new
     now = datetime.now()
     with DB_LOCK:
@@ -275,15 +316,15 @@ def sourcing_apply(body: ApplyIn):
                 imp = cur.execute("SELECT coalesce(max(import_id), 0) + 1 FROM sourcing_imports").fetchone()[0]
                 added = changed_n = 0
                 for pid, new in write.items():
-                    old = cur.execute("SELECT source_mrp, sourcing_price_pp, import_id, updated_at FROM product_sourcing WHERE product_id = ?", [pid]).fetchone()
-                    cur.execute("INSERT INTO sourcing_undo VALUES (?, ?, ?, ?, ?, ?, ?)", [imp, pid, old is not None, *(old if old else (None, None, None, None))])
+                    old = cur.execute("SELECT source_mrp, sourcing_price_pp, import_id, updated_at, brand_sourcing FROM product_sourcing WHERE product_id = ?", [pid]).fetchone()
+                    cur.execute("INSERT INTO sourcing_undo VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [imp, pid, old is not None, *(old if old else (None,) * 5)])
                     if old:
-                        cur.execute("UPDATE product_sourcing SET source_mrp = ?, sourcing_price_pp = ?, import_id = ?, updated_at = ? WHERE product_id = ?",
-                                    [new["source_mrp"], new["sourcing_pp"], imp, now, pid])
+                        cur.execute("UPDATE product_sourcing SET source_mrp = ?, sourcing_price_pp = ?, brand_sourcing = ?, import_id = ?, updated_at = ? WHERE product_id = ?",
+                                    [new["source_mrp"], new["sourcing_pp"], new["brand_sourcing"], imp, now, pid])
                         changed_n += 1
                     else:
-                        cur.execute("INSERT INTO product_sourcing (product_id, source_mrp, sourcing_price_pp, import_id, updated_at) VALUES (?, ?, ?, ?, ?)",
-                                    [pid, new["source_mrp"], new["sourcing_pp"], imp, now])
+                        cur.execute("INSERT INTO product_sourcing (product_id, source_mrp, sourcing_price_pp, brand_sourcing, import_id, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+                                    [pid, new["source_mrp"], new["sourcing_pp"], new["brand_sourcing"], imp, now])
                         added += 1
                 cur.execute("INSERT INTO sourcing_imports VALUES (?, ?, ?, ?, ?, ?, FALSE)", [imp, now, body.file[:200], len(write), added, changed_n])
                 known = {c["product_id"] for c in pv["catalog"]}
@@ -304,9 +345,9 @@ def sourcing_apply(body: ApplyIn):
 @app.get("/api/inventory/sourcing/status")
 def sourcing_status():
     ensure()
-    n = q("SELECT count(*) AS n, count(source_mrp) AS m, count(sourcing_price_pp) AS p FROM product_sourcing")[0]
+    n = q("SELECT count(*) AS n, count(source_mrp) AS m, count(sourcing_price_pp) AS p, count(brand_sourcing) AS b FROM product_sourcing")[0]
     last = q("SELECT import_id, saved_at, file, products, added, changed FROM sourcing_imports WHERE NOT undone ORDER BY import_id DESC LIMIT 1")
-    return {"products": n["n"], "with_source_mrp": n["m"], "with_sourcing_pp": n["p"], "last_import": last[0] if last else None}
+    return {"products": n["n"], "with_source_mrp": n["m"], "with_sourcing_pp": n["p"], "with_brand_sourcing": n["b"], "last_import": last[0] if last else None}
 
 
 @app.post("/api/inventory/sourcing/undo")
@@ -322,9 +363,11 @@ def sourcing_undo():
         try:
             cur.execute("BEGIN TRANSACTION")
             try:
-                for pid, had, mrp, pp, pimp, pat in cur.execute("SELECT product_id, had_row, prev_source_mrp, prev_sourcing_price_pp, prev_import_id, prev_updated_at FROM sourcing_undo WHERE import_id = ?", [imp]).fetchall():
+                for pid, had, mrp, pp, pimp, pat, brand in cur.execute(
+                        "SELECT product_id, had_row, prev_source_mrp, prev_sourcing_price_pp, prev_import_id, prev_updated_at, prev_brand_sourcing FROM sourcing_undo WHERE import_id = ?", [imp]).fetchall():
                     if had:
-                        cur.execute("UPDATE product_sourcing SET source_mrp = ?, sourcing_price_pp = ?, import_id = ?, updated_at = ? WHERE product_id = ?", [mrp, pp, pimp, pat, pid])
+                        cur.execute("UPDATE product_sourcing SET source_mrp = ?, sourcing_price_pp = ?, brand_sourcing = ?, import_id = ?, updated_at = ? WHERE product_id = ?",
+                                    [mrp, pp, brand, pimp, pat, pid])
                     else:
                         cur.execute("DELETE FROM product_sourcing WHERE product_id = ?", [pid])
                 cur.execute("UPDATE sourcing_imports SET undone = TRUE WHERE import_id = ?", [imp])

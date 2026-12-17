@@ -107,7 +107,7 @@ class Sourcing(unittest.TestCase):
     def test_new_values_replace_old_ones_a_blank_keeps_the_old_one_and_the_same_is_not_a_change(self):
         self.apply(sheet(line("RS/A/01", "100", "90")))
         pv = self.preview(sheet(line("RS/A/01", "120", "")))
-        self.assertEqual((pv["ready"][0]["change"], pv["ready"][0]["new"]), ("changed", {"source_mrp": 120.0, "sourcing_pp": 90.0}))
+        self.assertEqual((pv["ready"][0]["change"], pv["ready"][0]["new"]), ("changed", {"source_mrp": 120.0, "sourcing_pp": 90.0, "brand_sourcing": None}))
         self.assertEqual(self.preview(sheet(line("RS/A/01", "100", "90")))["ready"][0]["change"], "same")
 
     def test_undo_puts_back_what_the_last_import_changed(self):
@@ -121,12 +121,50 @@ class Sourcing(unittest.TestCase):
         with self.assertRaises(HTTPException):
             s.sourcing_undo()
 
-    def test_brand_sourcing_stays_empty_even_if_the_sheet_has_it(self):
+    def test_brand_sourcing_is_read_like_the_other_two_columns(self):
         head = HEAD + ";Brand Sourcing"
-        data = sheet(line("RS/A/01", "100", "90") + ["Acme"], head=head)
+        data = sheet(line("RS/A/01", "100", "90") + ["Acme Traders"], line("RS/B/01", "10", "9") + [""], head=head)
         self.apply(data)
+        got = {r["product_id"]: r["brand_sourcing"] for r in core.q("SELECT product_id, brand_sourcing FROM product_sourcing")}
+        self.assertEqual(got, {"RS/A/01": "Acme Traders", "RS/B/01": None})
+        self.assertEqual(self.preview(data)["columns"]["brand_sourcing"], "Brand Sourcing")
+
+    def test_a_sheet_with_only_brand_sourcing_fills_it_and_keeps_the_saved_prices(self):
+        self.apply(sheet(line("RS/A/01", "100", "90")))
+        only = sheet(["RS/A/01", "Acme Traders"], ["RS/B/01", "Beta Co"], head="Product UID;Brand Sourcing")
+        pv = self.preview(only)
+        self.assertEqual({x["product_id"]: (x["new"], x["change"]) for x in pv["ready"]}, {
+            "RS/A/01": ({"source_mrp": 100.0, "sourcing_pp": 90.0, "brand_sourcing": "Acme Traders"}, "changed"),
+            "RS/B/01": ({"source_mrp": None, "sourcing_pp": None, "brand_sourcing": "Beta Co"}, "new")})
+        self.apply(only)
+        self.assertEqual(self.stored(), {"RS/A/01": (100.0, 90.0), "RS/B/01": (None, None)})
+        s.sourcing_undo()  # the old Brand Sourcing (none) and the old prices come back together
+        self.assertEqual(self.stored(), {"RS/A/01": (100.0, 90.0)})
         self.assertIsNone(core.q("SELECT brand_sourcing FROM product_sourcing")[0]["brand_sourcing"])
-        self.assertEqual(self.preview(data)["ignored"], ["Brand Sourcing"])
+
+    def test_different_brand_sourcing_values_for_one_product_must_be_picked(self):
+        pv = self.preview(sheet(["RS/A/01", "Acme"], ["RS/A/01", "Other"], head="Product UID;Brand Sourcing"))
+        self.assertEqual([(x["product_id"], [o["brand_sourcing"] for o in x["options"]]) for x in pv["choose"]], [("RS/A/01", ["Acme", "Other"])])
+
+    def test_a_sheet_keyed_by_brand_applies_to_every_product_of_the_brand(self):
+        self.con.execute("UPDATE raw_catalog_master SET brand = CASE WHEN master_id IN (1, 2) THEN 'Dr. Althea' WHEN master_id = 3 THEN 'Beta' END")
+        data = sheet(["dr althea", "Acme Traders"], ["Betta", "Beta Co"], ["Gamma", ""], ["Delta", "X"], head="Brand;Brand Sourcing")
+        pv = self.preview(data)
+        self.assertEqual(pv["mode"], "brand")
+        self.assertEqual({x["product_id"]: x["new"]["brand_sourcing"] for x in pv["ready"]}, {"RS/A/01": "Acme Traders", "RS/A/02": "Acme Traders"})
+        by = {a["uid"]: a for a in pv["attention"]}
+        self.assertEqual(sorted(by), ["Betta", "Delta"])  # a blank value is nothing to apply; a misspelt brand is shown with the nearest brand
+        self.assertEqual(by["Betta"]["suggestion"]["product_id"], "Beta")
+        self.assertIsNone(by["Delta"]["suggestion"])
+        pv = self.preview(data, {"Betta": "Beta"})
+        self.assertEqual({x["product_id"] for x in pv["ready"]}, {"RS/A/01", "RS/A/02", "RS/B/01"})
+        self.assertEqual(self.apply(data, {"Betta": "Beta"})["saved"], 3)
+        self.assertEqual(core.q("SELECT brand_sourcing FROM product_sourcing WHERE product_id = 'RS/B/01'")[0]["brand_sourcing"], "Beta Co")
+
+    def test_a_sheet_with_no_value_column_is_refused(self):
+        with self.assertRaises(HTTPException) as c:
+            self.preview(sheet(["RS/A/01", "x"], head="Product UID;Colour"))
+        self.assertIn("Source MRP", c.exception.detail)
 
     def test_other_formats_headers_and_errors(self):
         comma = sheet(["RS/A/01", "100", "90"], head="roopsee id,SOURCE MRP,sourcing  price pp", sep=",")
@@ -143,7 +181,7 @@ class Sourcing(unittest.TestCase):
         buf = io.BytesIO()
         wb.save(buf)
         pv = s.sourcing_preview(s.SheetIn(file="s.xlsx", data=base64.b64encode(buf.getvalue()).decode()))
-        self.assertEqual(pv["ready"][0]["new"], {"source_mrp": 100.0, "sourcing_pp": 90.5})
+        self.assertEqual(pv["ready"][0]["new"], {"source_mrp": 100.0, "sourcing_pp": 90.5, "brand_sourcing": None})
 
     def test_the_columns_appear_in_the_tables_only_when_asked_for(self):
         self.con.execute("INSERT INTO raw_inventory_stock VALUES (1, 4, now())")

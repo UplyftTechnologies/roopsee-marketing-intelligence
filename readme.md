@@ -144,7 +144,8 @@ hold every row (the screen is cut at 20,000) and ignore the filters on screen. A
 (the product sheet's `Product-id`). A code that is not there but is there without its last number (`…/34/01/07` -> `…/34/01`) goes to that product. Codes that still match nothing are listed
 for you to map to a product or skip (remembered for the next sheet, a suggestion is only shown); a product on several rows with different values is not filled until you pick a row.
 Nothing is saved before **Save**, and **Undo last import** puts the values back. They are kept in the local `product_sourcing` table (a rebuild never drops it, nothing goes to Supabase).
-Brand Sourcing is a column that stays empty for now. The **Sourcing columns** switch shows them in Stock, Purchases, Sales & write-offs, Unit movements and Product sheet, and in their Excel files. `tests/test_sourcing.py` checks it.
+Brand Sourcing is read from the same sheet like the other two columns (a sheet may carry any of the three; a blank cell never wipes a saved value). A sheet with no Product UID but a Brand column and a
+Brand Sourcing column is keyed by brand: the value goes to every product of that brand. The **Sourcing columns** switch shows them in Stock, Purchases, Sales & write-offs, Unit movements and Product sheet, and in their Excel files. `tests/test_sourcing.py` checks it.
 
 ## Merchant Center (Catalog & pricing → Merchant Center)
 
