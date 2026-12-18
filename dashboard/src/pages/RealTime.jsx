@@ -92,10 +92,12 @@ const IDLE_POLL_S = 60  // a session with no event for 5 minutes is asked about 
 const FRESH_MS = 4000   // how long a new row stays highlighted
 const at = (e) => Date.parse(e.at)
 
-/** The events already shown plus those just received: same event (id) once, oldest first (a late event slots in where it happened). null when nothing is new. */
+/** The events already shown plus those just received: same event (id) once, oldest first (a late event slots in where it happened). null when nothing is new.
+ *  The backend copy of an action shown already (same tracking id, sent by the site's server, often a few seconds later) is a repeat, not a new event. */
 function mergeEvents(have, got) {
   const ids = new Set(have.map((e) => e.id))
-  const add = got.filter((e) => !ids.has(e.id))
+  const tracked = new Set(have.filter((e) => e.tid).map((e) => `${e.event_name}|${e.tid}`))
+  const add = got.filter((e) => !ids.has(e.id) && !(e.tid && tracked.has(`${e.event_name}|${e.tid}`)))
   if (!add.length) return null
   return { events: [...have, ...add].sort((x, y) => at(x) - at(y)), added: add.map((e) => e.id) }
 }

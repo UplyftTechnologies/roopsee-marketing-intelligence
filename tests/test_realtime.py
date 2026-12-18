@@ -43,6 +43,30 @@ class Sessions(unittest.TestCase):
         out = build([row("a", 0, "ui_clicked"), row("b", 1, "ui_clicked"), row("c", 10, "ui_clicked")])
         self.assertEqual(out["sessions"][0]["events"], 2)
 
+    def test_the_backend_copy_of_an_action_counts_once_however_late(self):
+        out = build([row("a", 0, "clicked_payment_method", extra={"analytics_event_id": "evt-1"}),
+                     row("b", 6, "clicked_payment_method", extra={"rawBody": {"analytics_event_id": "evt-1"}}),
+                     row("c", 40, "clicked_payment_method", extra={"analytics_event_id": "evt-2"})])
+        self.assertEqual(out["sessions"][0]["events"], 2)
+
+    def test_a_page_exit_saved_twice_counts_once(self):
+        got = realtime.session_events([row("a", 0, "left_site_home"), row("b", 4, "left_site_home", extra={"analytics_event_id": "evt-9"}),
+                                       row("b2", 30, "left_site_home"),  # the same exit again, nothing in between: still a repeat
+                                       row("s", 200, "page_scrolled"), row("c", 300, "left_site_home")])
+        self.assertEqual([e["id"] for e in got], ["a", "s", "c"])
+        self.assertIsNone(got[0]["tid"])
+
+    def test_the_copy_with_the_score_is_kept(self):
+        got = realtime.session_events([row("browser", 0, "page_viewed_product_detail", extra={"analytics_event_id": "evt-1"}),
+                                       row("backend", 1, "page_viewed_product_detail", extra={"analytics_event_id": "evt-1", "productName": "Lip mask",
+                                                                                              "product_match_score": 91})])
+        self.assertEqual([(e["id"], e["score"]) for e in got], [("backend", 91.0)])
+
+    def test_the_catch_all_click_beside_a_named_click_is_dropped(self):
+        got = realtime.session_events([row("ui", 0, "ui_clicked", extra={"element": "button", "element_text": "Home"}), row("nav", 1, "clicked_nav_home"),
+                                       row("faq", 60, "ui_clicked", extra={"element": "a", "element_text": "FAQs"})])
+        self.assertEqual([e["id"] for e in got], ["nav", "faq"])
+
     def test_newest_activity_first_and_payload_session_id_fallback(self):
         out = build([row("a", 0), row("b", 30, session="", extra={"sessionId": "from-payload"})])
         self.assertEqual([s["session_id"] for s in out["sessions"]], ["from-payload", "s1"])

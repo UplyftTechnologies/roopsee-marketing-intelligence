@@ -243,12 +243,14 @@ function Rows({ scope, names, setNames, payload, addPayload, by, setBy, cols, se
           <>
             {open && <Detail id={open} onClose={() => setOpen(null)} go={f.go} />}
             <Card title={`${num(total)} events`} sub="click a row for everything the event carries · click a title to sort"
-              right={<ExportBtn name="events" rows={list} fields={[['Time', 'at'], ['Event', 'event_name'], ['Who', 'who'], ['Phone', 'phone10'], ['Session id', 'session_id'], ['Page', 'path'], ['Product', 'product_name'],
+              right={<ExportBtn name="events" rows={list} fields={[['Time', 'at'], ['Event', 'event_name'], ['What was clicked', (r) => r.did || ''], ['Who', 'who'], ['Phone', 'phone10'], ['Session id', 'session_id'], ['Page', 'path'], ['Product', 'product_name'],
                 ['Search term', 'search_term'], ['Match score', (r) => r.score ?? r.score_note ?? ''], ['Parameters', (r) => r.params.map((p) => `${p.k}: ${p.v}`).join('; ')], ['Value', 'value'], ['Score taken from', 'score_from'], ['Order', 'order_id'], ['City', 'city'], ['Device', 'device'], ['Channel', 'channel'], ['Campaign', 'campaign'], ...pcols.map((c) => [c, (r) => r.payload[c]])]} />}>
               <Table id={rowsColsKey(autoCols, pcols)} scroll sort={sort} onSort={(k) => setSort(nextSort(sort, k, TEXT_SORTS))} onRow={(r) => setOpen(r.id)} rowClass={(r) => (r.is_excluded ? 'excluded' : '')} rows={list}
                 empty="No events match these filters. Try removing a filter or widening the date range." cols={[
                   { label: 'Time', cls: 'nw', sortBy: 'ts', render: (r) => <>{dt(r.at)}{r.is_dup && <div><Badge>repeat</Badge></div>}</> },
-                  { label: 'Event', cls: 'mono', sortBy: 'event_name', render: (r) => r.event_name },
+                  { label: 'Event', cls: 'mono', sortBy: 'event_name', render: (r) => (r.did  // a generic click: what was clicked is the name, the tracker's event name goes underneath
+                    ? <><div className="ev-did-main" title={r.did}>{r.did}</div><div className="ev-did">{r.event_name}</div></>
+                    : r.event_name) },
                   { label: 'Prices', cls: 'nw', render: (r) => (r.products?.length
                     ? <button type="button" className="btn small no-copy" onClick={(e) => { e.stopPropagation(); setCompare(r.products.map((p) => ({ ...p, at: r.at, did: r.event_name }))) }} title={r.products.map((p) => p.name).join(', ')}>Compare prices{r.products.length > 1 ? ` (${r.products.length})` : ''}</button>
                     : <span className="muted" title="No product could be identified for this event">–</span>) },

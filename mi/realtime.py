@@ -18,7 +18,7 @@ from fastapi import HTTPException
 
 from .core import app, q
 from .meta import campaign_names
-from .payload import event_params, flat_payload, match_score
+from .payload import click_text, event_params, flat_payload, match_score
 from .sessions import _event_details, _raw_record
 from .supa import ReadOnlySupabase
 
@@ -115,7 +115,10 @@ def _slim_event(r: dict) -> dict:
             "device": r.get("device") or flat.get("device"), "browser": r.get("browser") or "",
             "city": r.get("city") or flat.get("city"), "region": r.get("region") or flat.get("region"),
             "country": r.get("country") or flat.get("country"), "ip": r.get("ip_address") or flat.get("ip"), "detail": detail,
-            "pincode": pin, "delivery_city": delivery_city, "delivery_state": delivery_state}
+            "pincode": pin, "delivery_city": delivery_city, "delivery_state": delivery_state,
+            "tid": str(flat.get("analytics_event_id") or "") or None,
+            # which copy of one action to keep (transform.py track_n): the one with the match score, else with the product, else the first
+            "rank": 0 if flat.get("product_match_score") not in (None, "") else 1 if (flat.get("productName") or flat.get("item_name")) else 2}
 
 
 def refresh(force: bool = False) -> dict:
@@ -330,11 +333,41 @@ def name_rows(rows: list[dict]) -> None:
 
 
 # ---------------------------------------------------------------- building sessions
+CATCH_ALL_CLICKS = ("ui_clicked", "home_section_clicked")
+NAMED_ACTIONS = {"add_to_cart", "added_to_wishlist", "quiz_answer_filled", "search_suggestion_selected", "login_popup_dismissed",
+                 "location_popup_closed", "referral_box_closed", "closed_offers"}
+CLICK_REPEAT_S = 2  # the catch-all click and the page's own event for one tap
+
+
+def _named_action(name: str) -> bool:
+    """A click the page sends under its own name (clicked_nav_home, clicked_add_to_cart, ...): the catch-all click beside it is a repeat."""
+    return name not in CATCH_ALL_CLICKS and ("click" in name or name.startswith("selected_") or name in NAMED_ACTIONS)
+
+
 def _dedupe(evs: list[dict]) -> list[dict]:
-    """Drop the same action repeated within 2 seconds on the same page (the tracker often fires twice), like the other pages do."""
-    out, last = [], {}
+    """Drop repeats of one action, like the other pages do (transform.py is_dup), for one session's events, oldest first:
+    - the browser and backend copies of one action (same analytics_event_id, however late): the copy that knows the most is kept
+      (with the match score, else with the product, else the first);
+    - the same action within 2 seconds on the same page (the tracker often fires twice);
+    - a page exit (left_site_*) right after the same exit, nothing in between (browser beacon + backend copy, sometimes many seconds apart);
+    - the catch-all click (ui_clicked / home_section_clicked) within 2 seconds of a click the page sends under its own name."""
+    best = {}
     for e in evs:
-        k = (e["name"], e["page"], e["detail"])
+        if e.get("tid"):
+            k = (e["name"], e["tid"])
+            if k not in best or e.get("rank", 2) < best[k].get("rank", 2):
+                best[k] = e
+    kept = [e for e in evs if not e.get("tid") or best[(e["name"], e["tid"])] is e]
+    acts = [e["ts"] for e in kept if _named_action(e["name"])]
+    out, last, prev_name = [], {}, None
+    for e in kept:
+        name, before = e["name"], prev_name
+        prev_name = name
+        if name.startswith("left_site_") and before == name:
+            continue
+        if name in CATCH_ALL_CLICKS and any(abs((e["ts"] - t).total_seconds()) <= CLICK_REPEAT_S for t in acts):
+            continue
+        k = (name, e["page"], e["detail"])
         p = last.get(k)
         if p is not None and (e["ts"] - p).total_seconds() < 2:
             continue
@@ -566,11 +599,11 @@ def session_events(rows: list[dict]) -> list[dict]:
         path = _path(e["page"])
         score, note = match_score(flat)
         amount = flat.get("cartTotal") or flat.get("grand_total")
-        out.append({"id": e["id"], "at": e["ts"].astimezone(IST).isoformat(), "event_name": e["name"], "event_key": key, "page_type": _page_type(path), "path": path,
+        out.append({"id": e["id"], "tid": e["tid"], "at": e["ts"].astimezone(IST).isoformat(), "event_name": e["name"], "event_key": key, "page_type": _page_type(path), "path": path,
                     "product_name": flat.get("productName") or flat.get("item_name"), "brand": flat.get("brand") or flat.get("item_brand"),
                     "amount": amount, "search_term": flat.get("search_term"), "city_n": e["city"], "ip": e["ip"], "order_id": flat.get("order_id"),
                     "details": _event_details(r.get("value"), x, key in _CART_STEPS), "raw": _raw_record({**{k: v for k, v in r.items() if k != "extra_data"}, "x": x}),
-                    "score": score, "score_note": note, "params": event_params(flat)})
+                    "score": score, "score_note": note, "params": event_params(flat), "did": click_text(e["name"], flat)})
     return out
 
 
