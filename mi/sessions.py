@@ -263,7 +263,7 @@ def session_counts(date_from: str | None = None, date_to: str | None = None, inc
 
 
 # event payload keys that are plumbing, not "what happened" (device, tracking ids, location of the visitor, ...)
-from .payload import NOISE as _NOISE, click_text, event_params, flat_payload, match_score # hidden in the "Data" view: plumbing, not "what happened"
+from .payload import NOISE as _NOISE, event_params, flat_payload, match_score # hidden in the "Data" view: plumbing, not "what happened"
 
 
 # the most telling keys first; the timeline shows the first few inline and the rest when the row is opened
@@ -347,7 +347,6 @@ def session_detail(session_id: str):
         fl = flat_payload(r["x"], r["value"]) if r else {}
         e["score"], e["score_note"] = match_score(fl)
         e["params"] = event_params(fl)
-        e["did"] = click_text(e["event_name"], fl)
     from .scores import borrow
     borrow(events, events)  # an add to cart sent without a score takes it from the earlier view / click of the same product in this visit
     from .chats import session_chats  # local import: chats.py imports nothing from here, but api.py loads both

@@ -18,15 +18,12 @@ NOISE = {"environment", "analytics_event_id", "analytics_collector", "user_agent
          "productId", "productName", "referrer_host", "entry_type", "hidden", "hiddenCount"}
 
 # fields the pipeline reads from the payload (keep in step with j(...) / jj(...) in mi/transform.py)
-READ_BY_PIPELINE = {"analytics_event_id", "addressCity", "addressPincode", "addressState", "brand", "cartTotal", "city", "cityName", "country", "device", "dom_ready_ms",
+READ_BY_PIPELINE = {"addressCity", "addressPincode", "addressState", "brand", "cartTotal", "city", "cityName", "country", "device", "dom_ready_ms",
                     "grand_total", "ip", "item_brand", "item_name", "loadMs", "load_ms", "order_id", "paymentMethod", "phone", "pincode", "productName",
                     "referrer", "region", "search_term", "sessionId", "stateName", "userId", "visitorId"}
 
-# hidden in the "Data" view but kept in the stored payload: the page section a click was in (click_text: 'Clicked "Shop now" link in Best sellers')
-KEEP_FOR_DISPLAY = {"section"}
-
 # fields that are safe to drop: hidden in the UI and never read by the pipeline
-REMOVE = NOISE - READ_BY_PIPELINE - KEEP_FOR_DISPLAY - {"rawBody"}
+REMOVE = NOISE - READ_BY_PIPELINE - {"rawBody"}
 SEARCH_EVENTS = ("search_performed", "search_no_results_found", "shop_no_results_found")
 SEARCH_ID_FIELDS = {"analytics_event_id", "analytics_collector"}
 
@@ -73,33 +70,6 @@ def match_score(flat: dict):
         except (TypeError, ValueError):
             return None, str(v).replace("_", " ")
     return None, None
-
-
-CLICK_EVENTS = ("ui_clicked", "home_section_clicked")
-_ELEMENT = {"a": "link", "link": "link", "button": "button", "tab": "tab", "menuitem": "menu item", "option": "option", "select": "dropdown",
-            "summary": "expand / collapse", "input_checkbox": "checkbox", "input_radio": "option", "input_submit": "button"}
-
-
-def click_text(name: str, flat: dict) -> str | None:
-    """What a click event means in words, from the fields the site's click tracker sends (frontend utils/interactionTracking.js):
-    'Clicked "Add to cart" button in Best sellers → /cart'. None for other events."""
-    if name not in CLICK_EVENTS:
-        return None
-    text = str(flat.get("element_text") or "").strip()
-    el = str(flat.get("element") or "").strip()
-    kind = _ELEMENT.get(el, el.replace("_", " ") or "item")
-    out = f'Clicked "{text}" {kind}' if text else f"Clicked a {kind}"
-    section = str(flat.get("section") or "").strip()
-    if section and section.lower() not in ("section", "dialog"):
-        out += f" in {section}"
-    elif section == "dialog":
-        out += " in a pop-up"
-    target = str(flat.get("link_target") or "").strip()
-    if target:
-        out += f" → {target}"
-    if flat.get("checked") in (True, False, "true", "false"):
-        out += " (ticked)" if flat.get("checked") in (True, "true") else " (unticked)"
-    return out
 
 
 def event_params(flat: dict, skip=()) -> list[dict]:

@@ -207,7 +207,7 @@ SELECT q.id, q.ts, timezone('Asia/Kolkata', q.ts) AS ts_ist, q.event_name, event
   regexp_matches(coalesce(q.page_link,''), '[?&]gclid=') AS has_gclid, regexp_matches(coalesce(q.page_link,''), '[?&]fbclid=') AS has_fbclid,
   CASE WHEN q.referrer_raw IS NULL OR lower(q.referrer_raw) = 'direct' THEN NULL
        ELSE regexp_replace(lower(regexp_extract(q.referrer_raw, '^(?:https?://)?([^/?#]+)', 1)), '^www\\.', '') END AS referrer_host,
-  q.page_link, {j('order_id')} AS order_id, {jj('analytics_event_id')} AS track_id, nullif({jj('product_match_score')}, '') AS track_score,
+  q.page_link, {j('order_id')} AS order_id,
   coalesce(nullif({j('productName')},''), {j('items[0].item_name')}) AS product_name,
   coalesce(nullif({j('brand')},''), {j('items[0].item_brand')}) AS brand,
   {j('search_term')} AS search_term, {j('paymentMethod')} AS payment_method,
@@ -222,37 +222,13 @@ SELECT q.id, q.ts, timezone('Asia/Kolkata', q.ts) AS ts_ist, q.event_name, event
 FROM q LEFT JOIN raw_users u ON lower(u.id) = q.user_id_res)
 -- the tracker often fires one action several times (and one action under several event names): flag every repeat of the
 -- same thing in the same session within 2 seconds (1 second for untracked events such as clicks and scrolls). Nothing is deleted; counts use NOT is_dup.
--- Also a repeat, however late: the browser copy and the backend (/api/events/visitor) copy of one action share an analytics_event_id
--- (the backend copy can arrive seconds later, or with a slightly different page / product). The copy kept is the one that knows the most:
--- the one with the product match score, else the one with the product name, else the first (a product page view: only the backend copy has both).
--- The time rules below only look at the kept copies, so a dropped copy never makes the kept one a repeat.
--- A page exit (left_site_*) is saved twice: the browser beacon has no id, the backend copy has its own, sometimes many seconds later.
--- An exit right after the same exit, with nothing in between in the session, is a repeat.
--- And the site's catch-all click tracker (ui_clicked / home_section_clicked, frontend utils/interactionTracking.js) also fires for a click that the
--- page sends under its own name (clicked_nav_home, clicked_add_to_cart, ...): within 2 seconds of such a named action in the session it is a repeat.
-SELECT * EXCLUDE (prev_ts, prev_name, track_id, track_score, track_n, act_ts, act_prev_ts, act_next_ts),
-  (coalesce(track_n, 1) > 1
-   OR (prev_ts IS NOT NULL AND ts - prev_ts <= CASE WHEN event_key IS NOT NULL OR is_pageview THEN INTERVAL 2 SECOND ELSE INTERVAL 1 SECOND END)
-   OR (event_name LIKE 'left\\_site\\_%' ESCAPE '\\' AND prev_name IS NOT DISTINCT FROM event_name)
-   OR (event_name IN ('ui_clicked', 'home_section_clicked')
-       AND coalesce(ts - act_prev_ts <= INTERVAL 2 SECOND OR act_next_ts - ts <= INTERVAL 2 SECOND, false))) AS is_dup
-FROM (SELECT b1.*,
-        last_value(b1.act_ts IGNORE NULLS) OVER (PARTITION BY b1.session_id ORDER BY b1.ts, b1.id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS act_prev_ts,
-        first_value(b1.act_ts IGNORE NULLS) OVER (PARTITION BY b1.session_id ORDER BY b1.ts, b1.id ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING) AS act_next_ts,
-        -- dropped copies (track_n > 1) sit in their own partition: the kept rows only see each other
-        lag(b1.event_name) OVER (PARTITION BY b1.session_id, coalesce(b1.track_n, 1) > 1 ORDER BY b1.ts, b1.id) AS prev_name,
-        lag(b1.ts) OVER (PARTITION BY b1.session_id, coalesce(b1.track_n, 1) > 1,
-                                      CASE WHEN b1.is_pageview THEN 'pageview' ELSE coalesce(b1.event_key, b1.event_name) END,
-                                      coalesce(b1.product_name, ''), coalesce(b1.order_id, ''), coalesce(b1.path, '')
-                         ORDER BY b1.ts, b1.id) AS prev_ts
-      FROM (SELECT b0.*,
-        CASE WHEN b0.event_name NOT IN ('ui_clicked', 'home_section_clicked')
-              AND (b0.event_name LIKE '%click%' OR b0.event_name LIKE 'selected\\_%' ESCAPE '\\' OR b0.event_name IN ('add_to_cart', 'added_to_wishlist',
-                   'quiz_answer_filled', 'search_suggestion_selected', 'login_popup_dismissed', 'location_popup_closed', 'referral_box_closed', 'closed_offers'))
-             THEN b0.ts END AS act_ts,
-        CASE WHEN b0.track_id IS NOT NULL THEN row_number() OVER (PARTITION BY b0.session_id, b0.event_name, b0.track_id
-             ORDER BY b0.track_score IS NULL, b0.product_name IS NULL OR b0.product_name = '', b0.ts, b0.id) END AS track_n
-      FROM b0) b1);
+SELECT * EXCLUDE (prev_ts, ev_id),
+  (prev_ts IS NOT NULL AND ts - prev_ts <= CASE WHEN event_key IS NOT NULL OR is_pageview THEN INTERVAL 2 SECOND ELSE INTERVAL 1 SECOND END) AS is_dup
+FROM (SELECT b0.*, b0.id AS ev_id,
+        lag(b0.ts) OVER (PARTITION BY b0.session_id, CASE WHEN b0.is_pageview THEN 'pageview' ELSE coalesce(b0.event_key, b0.event_name) END,
+                                      coalesce(b0.product_name, ''), coalesce(b0.order_id, ''), coalesce(b0.path, '')
+                         ORDER BY b0.ts, b0.id) AS prev_ts
+      FROM b0);
 """
 
 # (kind, join condition on e = events_base row / x = exclusion row, propagate to the whole visitor?)

@@ -15,7 +15,7 @@ from collections import Counter
 from fastapi import HTTPException, Query
 
 from .core import _csv, app, one, q
-from .payload import NOISE, click_text, event_params, flat_payload, match_score
+from .payload import NOISE, event_params, flat_payload, match_score
 from .scores import borrow, scored_events
 from .sessions import _event_details
 
@@ -266,7 +266,6 @@ def events_rows(date_from: str | None = None, date_to: str | None = None, includ
         r["score"], r["score_note"] = match_score(flat)
         v = flat.get("value")
         r["value"] = None if v in (None, "", [], {}) else str(v)[:200]
-        r["did"] = click_text(r["event_name"], flat)  # a click in words: which button / link, where it led
         r["params"] = event_params(flat, skip=("search_term", "value"))
         r["score_from"] = None
     missing = [r["session_id"] for r in rows if r["score"] is None and not r["score_note"]]
