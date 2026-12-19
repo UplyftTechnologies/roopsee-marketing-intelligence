@@ -4,6 +4,7 @@ import { api, dur, num, pct, tod, usePersisted } from '../api'
 import { Badge, Card, Chips, ExportBtn, Kpi, Search, Skeleton, Table } from '../ui'
 import { SessionEventsTable } from '../components/profile'
 import FlagRow from '../components/FlagRow'
+import ClarityLink from '../components/ClarityLink'
 import SessionsOverTime, { MAX_COMPARE } from '../components/SessionsOverTime'
 import Icon from '../components/Icon'
 import { DayInput, addDays, dayName, istDay, minuteOfDay } from '../components/days'
@@ -51,6 +52,10 @@ const detailMatch = (r, key, value) => {
 const passesFilters = (r, { flags, details }) => ACTION_KEYS.every(([key]) => flagMatch(r, key, flags[key])) && DETAIL_FIELDS.every(([key]) => detailMatch(r, key, details[key]))
 const passesView = (r, only, q) => (only === 'all' || Boolean(r[only]))
   && (!q || [r.who, r.entry, r.current, r.place, r.source, r.campaign, r.adset, r.ad, r.device, r.session_id, r.last_event].some((v) => String(v || '').toLowerCase().includes(q)))
+
+/** The Clarity icon for a session of `day`. It searches the day before too: a visit can have started before midnight (India),
+ *  and the start time here is in UTC, so its date is the day before until 5:30 am. */
+const Recording = ({ r, day }) => <ClarityLink r={r} from={addDays(day, -1)} to={day} />
 
 /** Sessions started in each minute of the day, of the rows shown. A cut-short list with nothing narrowing it takes the server's full totals. */
 const startsPerMinute = (day, rows) => {
@@ -102,7 +107,7 @@ function mergeEvents(have, got) {
 
 /** Pop-up with the session's events, the same table as the Sessions page (generic name, technical name, Details, Raw data, groups and search).
  *  While today is live it asks for the events after the last one it has, every `secs` seconds, and adds them to the table. */
-function SessionPopup({ s, date, following, secs, now, onClose }) {
+function SessionPopup({ s, day, date, following, secs, now, onClose }) {
   const [events, setEvents] = useState(null)
   const [err, setErr] = useState('')
   const [fresh, setFresh] = useState(null)
@@ -160,7 +165,7 @@ function SessionPopup({ s, date, following, secs, now, onClose }) {
       <div className="card lv-modal" role="dialog" aria-modal="true" aria-label="Session events">
         <div className="row-between" style={{ gap: 12, alignItems: 'flex-start' }}>
           <div>
-            <div style={{ fontSize: 17 }}><b>{s.who}</b> {s.live && <Badge tone="good">live</Badge>}</div>
+            <div style={{ fontSize: 17 }}><b>{s.who}</b> {s.live && <Badge tone="good">live</Badge>} <Recording r={s} day={day} /></div>
             <div className="muted" style={{ fontSize: 12.5, marginTop: 2 }}>{[s.device, s.place, s.source].filter(Boolean).join(' · ')}</div>
             {status && <div className={`lv-live${stale || !following ? ' warn' : ''}`} role="status">{status}</div>}
           </div>
@@ -393,6 +398,7 @@ export default function RealTime() {
               rowClass={(r) => `${r.is_excluded ? 'excluded' : ''} ${r.live ? 'lv-live' : ''}`} empty={view === 'all' && !q ? (date ? 'No sessions on this day.' : 'No sessions yet today.') : 'No sessions match. Try another filter or clear the search.'}
               cols={[
                 { label: 'Last activity', cls: 'nw', sortBy: 'last_at', render: (r) => <>{date ? tod(r.last_at) : <><span className={`lv-dot${r.live ? ' pulse' : ' off'}`} title={r.live ? 'Live' : 'Not active right now'} /> <span title={tod(r.last_at)}>{ago(age(r))}</span></>}{r.is_excluded && <> <Badge tone="bad">internal</Badge></>}</> },
+                { label: 'Clarity', cls: 'nw', render: (r) => <Recording r={r} day={shownDay} /> },
                 { label: 'Who', cls: 'nw', sortBy: 'who', render: (r) => (r.known ? <b className="trunc" style={{ display: 'inline-block', maxWidth: 200, verticalAlign: 'bottom' }} title={r.who}>{r.who}</b> : <span className="muted">{r.who}</span>) },
                 { label: 'On page', render: (r) => <span className="trunc" style={{ display: 'inline-block', maxWidth: 220 }} title={pretty(r.current)}>{pageName(r.current)}</span> },
                 { label: 'Progress', cls: 'nw', sortBy: 'stage', render: (r) => <Steps n={r.stage} /> },
@@ -410,7 +416,7 @@ export default function RealTime() {
                 { label: 'Session id', hidden: true, cls: 'mono nw', render: (r) => r.session_id },
               ]} />
           </Card>
-          {open && shown.sessions.find((r) => r.session_id === open) && <SessionPopup s={shown.sessions.find((r) => r.session_id === open)} date={date} following={live && !date} secs={secs} now={now} onClose={() => setOpen(null)} />}
+          {open && shown.sessions.find((r) => r.session_id === open) && <SessionPopup s={shown.sessions.find((r) => r.session_id === open)} day={shownDay} date={date} following={live && !date} secs={secs} now={now} onClose={() => setOpen(null)} />}
         </>
       )}
     </>
