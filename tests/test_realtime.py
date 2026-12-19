@@ -33,6 +33,16 @@ class Sessions(unittest.TestCase):
         self.assertEqual(by["s2"]["stage_name"], "Browsing")
         self.assertEqual(out["kpis"]["carts"], 1)
 
+    def test_a_session_row_carries_its_visitor_ip_and_country(self):
+        # the first one recorded in the visit, like the Sessions page; an event without one is skipped
+        a, b, c = row("a", 0), row("b", 5, "add_to_cart", ip_address="1.2.3.4", country="IN"), row("c", 9, "ui_clicked", ip_address="5.6.7.8")
+        got = build([a, b, c])["sessions"][0]
+        self.assertEqual((got["visitor_id"], got["ip"], got["country"]), ("v-s1", "1.2.3.4", "IN"))
+        bare = row("d", 0, session="s2")
+        bare["visitor_id"] = ""
+        got = build([bare])["sessions"][0]
+        self.assertEqual((got["visitor_id"], got["ip"], got["country"]), (None, None, None))
+
     def test_live_means_an_event_in_the_last_five_minutes(self):
         out = build([row("a", 0), row("b", 0, session="old")], now_s=60)
         self.assertEqual(out["kpis"]["live"], 2)

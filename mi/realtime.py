@@ -491,6 +491,8 @@ def build_sessions(events: list[dict], now: datetime, include_excluded: bool = F
             "session_id": sid, "started_at": first["ts"].isoformat(), "last_at": last["ts"].isoformat(), "age_s": round(age), "live": age <= LIVE_S,
             "events": len(evs), "duration_s": round(active_s), "who": (ident["user_name"] if ident and ident["user_name"] else None) or ("Known user" if ident else "Visitor"),
             "known": bool(ident), "user_id": next((e["user_id"] for e in evs if e["user_id"]), None), "entry": _path(first["page"]), "current": _path(cur), "last_event": last["name"], "device": _device(first),
+            "visitor_id": next((e["visitor"] for e in evs if e["visitor"]), None), "ip": next((e["ip"] for e in evs if e["ip"]), None),
+            "country": next((e["country"] for e in evs if e["country"]), None),
             "place": loc or first["country"] or "", "source": _source(first), "channel": _channel(first), "stage": stage, "stage_name": STAGES[stage],
             "product_view": "product_view" in keys, "cart": "add_to_cart" in keys, "checkout": "checkout_view" in keys, "ordered": "order_placed" in keys,
             "pay": "pay_started" in keys, "login": "login" in keys or any(e["user_id"] for e in evs), "login_now": "login" in keys, "quiz": "quiz_completed" in keys,

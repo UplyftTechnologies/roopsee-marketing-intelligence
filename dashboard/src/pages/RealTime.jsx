@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { api, dur, num, pct, tod, usePersisted } from '../api'
+import { api, dt, dur, num, pct, tod, usePersisted } from '../api'
 import { Badge, Card, Chips, ExportBtn, Kpi, Search, Skeleton, Table } from '../ui'
-import { SessionEventsTable } from '../components/profile'
+import { CopyBtn, SessionEventsTable } from '../components/profile'
 import FlagRow from '../components/FlagRow'
 import ClarityLink from '../components/ClarityLink'
 import SessionsOverTime, { MAX_COMPARE } from '../components/SessionsOverTime'
@@ -52,6 +52,29 @@ const detailMatch = (r, key, value) => {
 const passesFilters = (r, { flags, details }) => ACTION_KEYS.every(([key]) => flagMatch(r, key, flags[key])) && DETAIL_FIELDS.every(([key]) => detailMatch(r, key, details[key]))
 const passesView = (r, only, q) => (only === 'all' || Boolean(r[only]))
   && (!q || [r.who, r.entry, r.current, r.place, r.source, r.campaign, r.adset, r.ad, r.device, r.session_id, r.last_event].some((v) => String(v || '').toLowerCase().includes(q)))
+
+/** The CSV's columns. A name that matches a table column is left out with it when "shown columns only" is ticked. */
+const CSV_FIELDS = [['Last activity', (r) => dt(r.last_at)], ['Started', (r) => dt(r.started_at)], ['Who', 'who'], ['On page', (r) => pageName(r.current)], ['Progress', 'stage_name'],
+  ['Place', 'place'], ['Country', 'country'], ['Pincode', 'pincode'], ['Device', 'device'], ['Source', 'source'], ['Campaign', 'campaign'], ['Ad set', 'adset'], ['Ad', 'ad'],
+  ['Events', 'events'], ['Time on site', (r) => dur(r.duration_s)], ['Last event', 'last_event'], ['Entry page', (r) => pageName(r.entry)],
+  ['Session id', 'session_id'], ['Visitor id', 'visitor_id'], ['User id', 'user_id'], ['IP address', 'ip']]
+
+/** Who the visit was and where from: the ids can be copied. The user id is there only for a logged-in visitor. */
+function SessionIds({ s }) {
+  const items = [['Session ID', s.session_id, true], ['Visitor ID', s.visitor_id, true], ...(s.user_id ? [['User ID', s.user_id, true]] : []), ['IP address', s.ip, true],
+    ['Location', [s.place, s.country && s.country !== s.place ? s.country : null, s.pincode].filter(Boolean).join(', ')]]
+  return (
+    <dl className="lv-ids">
+      {items.map(([label, value, copy]) => (
+        <div key={label}>
+          <dt>{label}</dt>
+          <dd className={copy ? 'mono' : undefined}>{value || '–'}</dd>
+          {copy && value && <CopyBtn text={value} title={`Copy ${label}`} />}
+        </div>
+      ))}
+    </dl>
+  )
+}
 
 /** The Clarity icon for a session of `day`. It searches the day before too: a visit can have started before midnight (India),
  *  and the start time here is in UTC, so its date is the day before until 5:30 am. */
@@ -164,13 +187,14 @@ function SessionPopup({ s, day, date, following, secs, now, onClose }) {
     <div className="lv-back" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <div className="card lv-modal" role="dialog" aria-modal="true" aria-label="Session events">
         <div className="row-between" style={{ gap: 12, alignItems: 'flex-start' }}>
-          <div>
+          <div style={{ minWidth: 0 }}>
             <div style={{ fontSize: 17 }}><b>{s.who}</b> {s.live && <Badge tone="good">live</Badge>} <Recording r={s} day={day} /></div>
-            <div className="muted" style={{ fontSize: 12.5, marginTop: 2 }}>{[s.device, s.place, s.source].filter(Boolean).join(' · ')}</div>
+            <div className="muted" style={{ fontSize: 12.5, marginTop: 2 }}>{[s.device, s.source].filter(Boolean).join(' · ')}</div>
             {status && <div className={`lv-live${stale || !following ? ' warn' : ''}`} role="status">{status}</div>}
           </div>
           <button type="button" className="btn small" autoFocus onClick={onClose}>Close</button>
         </div>
+        <SessionIds s={s} />
         <div className="lv-facts">
           <div><span>Started</span><b>{tod(s.started_at)}</b></div>
           <div><span>Time on site</span><b>{dur(s.duration_s)}</b></div>
@@ -384,7 +408,7 @@ export default function RealTime() {
           <SessionsOverTime key={shownDay} series={series} today={today} onAdd={addCompare} onRemove={removeCompare} onRetry={retryDay} note={note} />
 
           <Card title={date ? `Sessions on ${dayName(date, today)}` : "Today's sessions"} sub={`Click a row to see its events.${shown.total > shown.sessions.length ? ` Showing the latest ${shown.sessions.length} of ${num(shown.total)}.` : ''}`}
-            right={<ExportBtn rows={rows} name={`realtime-sessions-for-${shownDay}`} />}
+            right={<ExportBtn rows={rows} fields={CSV_FIELDS} name={`realtime-sessions-for-${shownDay}`} />}
             pinned={(
               <div className="chip-row">
                 <Search value={search} onChange={setSearch} placeholder="Search name, page, place, source, campaign, ad set, ad or session id…" />
