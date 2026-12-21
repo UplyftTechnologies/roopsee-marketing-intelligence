@@ -12,19 +12,49 @@ from mi import realtime
 
 T0 = datetime(2026, 12, 9, 10, 0, 0, tzinfo=timezone.utc)
 
+_no_catalogue = patch.object(realtime, "_catalogue", return_value=None)
+
+
+def setUpModule():  # no test reads the real local copy's product catalogue; the price tests give their own
+    _no_catalogue.start()
+
+
+def tearDownModule():
+    _no_catalogue.stop()
+
 
 def row(id, secs, name="page_viewed", session="s1", page="https://roopsee.com/", **kw):
     return {"id": id, "created_at": (T0 + timedelta(seconds=secs)).isoformat(), "event_name": name, "session_id": session, "visitor_id": f"v-{session}",
             "page_link": page, "device": "Mobile", "city": "Pune", "extra_data": kw.pop("extra", {}), **kw}
 
 
-def build(rows, now_s=60, include=False, rules=()):
+def fake_catalogue():
+    from mi.price_shoppers import _Catalogue
+    rows = [{"product_id": "P1", "name": "Vitamin C Serum", "brand": "Acme", "price": 499}, {"product_id": "P2", "name": "Retinol Cream", "brand": "Acme", "price": 699}]
+    with patch("mi.prices.price_catalogue", return_value=rows):
+        return _Catalogue()
+
+
+def build(rows, now_s=60, include=False, rules=(), people=None, earlier=None, catalogue=None):
+    """`people`: account rows by user id (what the lookup would find); `earlier`: {"visitors": {...}, "users": {...}} the other pages already hide."""
     events = [realtime._slim_event(r) for r in rows]
-    with patch.object(realtime, "_rules", return_value=list(rules)):
+    with patch.object(realtime, "_rules", return_value=list(rules)), patch.object(realtime, "_earlier", return_value=earlier or {"visitors": {}, "users": {}}), \
+            patch.object(realtime, "_people_for", side_effect=lambda ids: {i: people[i] for i in ids if i in (people or {})}), \
+            patch.dict(realtime._rules_fault, {"msg": None}), patch.object(realtime, "_catalogue", return_value=catalogue):
         return realtime.build_sessions(events, T0 + timedelta(seconds=now_s), include)
 
 
+def why(out):
+    return {s["session_id"]: s["excluded_why"] for s in out["sessions"] if s["is_excluded"]}
+
+
+STAFF, TEAM = "aaaaaaaa-0000-0000-0000-000000000001", "bbbbbbbb-0000-0000-0000-000000000002"
+
+
 class Sessions(unittest.TestCase):
+    def setUp(self):
+        realtime._prod_memo.clear()  # made-up sessions reuse ids from test to test
+
     def test_groups_by_session_and_reads_the_furthest_step(self):
         out = build([row("a", 0), row("b", 5, "add_to_cart"), row("c", 9, "page_viewed_checkout"), row("d", 1, session="s2", page="https://roopsee.com/products")])
         by = {s["session_id"]: s for s in out["sessions"]}
@@ -74,6 +104,154 @@ class Sessions(unittest.TestCase):
         b["visitor_id"] = a["visitor_id"]
         out = build([a, b], rules=[("name", "test tester")])
         self.assertEqual(out["total"], 0)
+
+    def test_the_seeded_default_rules_all_flag_what_they_describe(self):
+        from mi.transform import DEFAULT_RULES
+        defaults = [(k, str(v).lower()) for k, v, _ in DEFAULT_RULES]
+        people = {STAFF: {"name": "Dr Test", "role": "doctor", "email": "x@gmail.com"}, TEAM: {"name": "Ops", "role": "customer", "email": "ops@roopsee.com"},
+                  "cccccccc-0000-0000-0000-000000000003": {"name": "Asha", "role": "customer", "email": "asha@gmail.com"}}
+        rows = [row("1", 0, session="admin", page="https://roopsee.com/admin/orders"), row("2", 0, session="dev", page="https://x-git-y.vercel.app/"),
+                row("3", 0, session="abroad", country="US"), row("4", 0, session="bot", browser="Mozilla/5.0 HeadlessChrome/120"),
+                row("5", 0, session="staff", user_id=STAFF), row("6", 0, session="mail", user_id=TEAM),
+                row("7", 0, session="qa", page="https://roopsee.com/?utm_source=qa_bot&utm_medium=test"),
+                row("8", 0, session="real", user_id="cccccccc-0000-0000-0000-000000000003", country="IN")]
+        out = build(rows, include=True, rules=defaults, people=people)
+        self.assertEqual(why(out), {"admin": "rule:admin_pages", "dev": "rule:dev_hosts", "abroad": "rule:non_india", "bot": "rule:crawler_ua",
+                                    "staff": "rule:staff_roles", "mail": "email:@roopsee.com", "qa": "source:qa_bot"})
+        self.assertEqual(out["kpis"]["sessions"], 1)
+
+    def test_the_rest_of_a_staff_members_visit_is_hidden_with_them(self):
+        # one event carries the account, the same browser's other session has none, and the same account on another browser: all internal
+        a, b, c = row("a", 0, session="one", user_id=STAFF), row("b", 5, session="two"), row("c", 9, session="three", user_id=STAFF)
+        b["visitor_id"] = a["visitor_id"]
+        out = build([a, b, c, row("d", 1, session="other")], include=True, rules=[("rule", "staff_roles")], people={STAFF: {"role": "admin"}})
+        self.assertEqual(why(out), {"one": "rule:staff_roles", "two": "same visitor as an excluded one", "three": "rule:staff_roles"})
+        d = build([row("a", 0, session="one", user_id=STAFF), row("b", 5, session="two", user_id=None, visitor_id="other-browser")], include=True, rules=[("user_id", STAFF)])
+        self.assertEqual(sorted(why(d)), ["one"])
+
+    def test_an_account_with_two_browsers_is_hidden_in_both(self):
+        a = row("a", 0, session="one", user_id=STAFF)
+        b = row("b", 5, session="two", user_id=STAFF)
+        b["visitor_id"] = "second-browser"
+        c = row("c", 9, session="three", user_id=None)
+        c["visitor_id"] = "second-browser"
+        out = build([a, b, c], include=True, rules=[("rule", "staff_roles")], people={STAFF: {"role": "rider"}})
+        self.assertEqual(sorted(why(out)), ["one", "three", "two"])
+
+    def test_a_name_seen_on_one_browser_hides_the_account_on_another(self):
+        a, b = row("a", 0, session="one", user_id=STAFF, user_name="Test Tester"), row("b", 5, session="two", user_id=STAFF)
+        b["visitor_id"] = "phone-browser"
+        out = build([a, b], include=True, rules=[("name", "test tester")])
+        self.assertEqual(why(out), {"one": "name:test tester", "two": "same account as an excluded one"})
+
+    def test_email_phone_and_name_rules_use_the_account(self):
+        people = {STAFF: {"name": "Ravi Kumar", "email": "Ravi@Agency.com", "phone_no": "+91 98765 43210", "role": "customer"}}
+        for rule in (("email", "ravi@agency.com"), ("email", "@agency.com"), ("phone", "9876543210"), ("name", "ravi kumar"), ("any_text", "agency.com")):
+            self.assertEqual(build([row("a", 0, user_id=STAFF)], include=True, rules=[rule], people=people)["sessions"][0]["is_excluded"], True, rule)
+        self.assertFalse(build([row("a", 0, user_id=STAFF)], include=True, rules=[("email", "@other.com")], people=people)["sessions"][0]["is_excluded"])
+        # a phone typed into the event itself
+        self.assertTrue(build([row("a", 0, extra={"phone": "+91-98765-43210"})], include=True, rules=[("phone", "98765 43210")])["sessions"][0]["is_excluded"])
+
+    def test_source_campaign_and_channel_rules_judge_the_visit(self):
+        link = "https://roopsee.com/?utm_source=ig&utm_medium=paid&utm_campaign=Winter%20Sale&fbclid=1"
+        for rule in (("source", "instagram"), ("campaign", "winter sale"), ("channel", "paid meta")):
+            out = build([row("a", 0, page=link), row("b", 4, session="plain")], include=True, rules=[rule])
+            self.assertEqual(why(out), {"s1": f"{rule[0]}:{rule[1]}"}, rule)
+        self.assertEqual(build([row("a", 0)], rules=[("campaign", "(not set)")])["total"], 0)  # a visit with no campaign has "(not set)", as on the other pages
+
+    def test_country_and_browser_rules_use_the_names_the_other_pages_use(self):
+        self.assertTrue(build([row("a", 0, country="IN")], include=True, rules=[("country", "india")])["sessions"][0]["is_excluded"])
+        self.assertTrue(build([row("a", 0, country="US")], include=True, rules=[("country", "united states")])["sessions"][0]["is_excluded"])
+        ua = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"
+        self.assertTrue(build([row("a", 0, browser=ua)], include=True, rules=[("browser", "chrome")])["sessions"][0]["is_excluded"])
+        self.assertTrue(build([row("a", 0, browser=ua + "; wv)")], include=True, rules=[("browser", "android webview")])["sessions"][0]["is_excluded"])
+        self.assertFalse(build([row("a", 0, browser=ua)], include=True, rules=[("browser", "firefox")])["sessions"][0]["is_excluded"])
+
+    def test_only_a_dev_server_with_a_port_is_a_dev_host(self):
+        rules = [("rule", "dev_hosts")]
+        for page, bad in (("http://localhost:5173/", True), ("http://127.0.0.1/", True), ("https://a.vercel.app/", True), ("http://localhost/", False), ("https://roopsee.com/", False)):
+            self.assertEqual(build([row("a", 0, page=page)], include=True, rules=rules)["sessions"][0]["is_excluded"], bad, page)
+
+    def test_who_the_other_pages_already_hide_stays_hidden_today(self):
+        # flagged on an earlier day (for example by opening /admin): today's visit is anonymous and carries nothing to match
+        earlier = {"visitors": {"v-old": "rule:admin_pages"}, "users": {STAFF: "rule:staff_roles"}}
+        rows = [row("a", 0, session="old"), row("b", 0, session="acct", user_id=STAFF), row("c", 0, session="fine")]
+        rows[0]["visitor_id"] = "v-old"
+        out = build(rows, include=True, earlier=earlier)
+        self.assertEqual(why(out), {"old": "earlier: rule:admin_pages", "acct": "earlier: rule:staff_roles"})
+        self.assertEqual((out["kpis"]["sessions"], build(rows, earlier=earlier)["hidden_sessions"]), (1, 2))
+
+    def test_unreadable_rules_fall_back_to_the_defaults_and_say_so(self):
+        def broken(sql, args=()):
+            raise RuntimeError("database is locked")
+        with patch.object(realtime, "q", broken):
+            got = realtime._rules()
+            self.assertIn(("rule", "admin_pages"), got)
+            self.assertIn("locked", realtime._rules_fault["msg"])
+            events = [realtime._slim_event(r) for r in [row("a", 0, page="https://roopsee.com/admin"), row("b", 0, session="s2")]]
+            with patch.object(realtime, "_earlier", return_value={"visitors": {}, "users": {}}), patch.object(realtime, "_people_for", return_value={}):
+                out = realtime.build_sessions(events, T0 + timedelta(seconds=60))
+        self.assertEqual((out["total"], out["hidden_sessions"]), (1, 1))  # /admin is hidden even though the list could not be read
+        self.assertTrue(any("locked" in w for w in out["warnings"]))
+        with patch.object(realtime, "q", lambda sql, args=(): [{"kind": "ip", "v": "9.9.9.9"}]):
+            self.assertEqual(realtime._rules(), [("ip", "9.9.9.9")])
+            self.assertIsNone(realtime._rules_fault["msg"])
+
+    def test_a_failed_account_lookup_is_reported(self):
+        events = [realtime._slim_event(row("a", 0, user_id=STAFF))]
+        with patch.object(realtime, "_rules", return_value=[("rule", "staff_roles")]), patch.object(realtime, "_earlier", return_value={"visitors": {}, "users": {}}), \
+                patch.object(realtime, "_people_for", return_value={}), patch.dict(realtime._rules_fault, {"msg": None}):
+            out = realtime.build_sessions(events, T0 + timedelta(seconds=60))
+        self.assertEqual(len(out["warnings"]), 1)
+        self.assertIn("1 accounts", out["warnings"][0])
+
+    def test_the_prices_column_lists_the_products_a_visit_touched(self):
+        cat = fake_catalogue()
+        rows = [row("a", 0, "page_viewed_product_detail", page="https://roopsee.com/products/p2", extra={"productName": "Retinol Cream"}),
+                row("b", 20, "page_viewed_product_detail", page="https://roopsee.com/products/p1", extra={"productName": "Vitamin C Serum"}),
+                row("c", 40, "add_to_cart", page="https://roopsee.com/products/p1", extra={"items": [{"item_id": "P1", "item_name": "Vitamin C Serum", "price": 479, "extra": "dropped"}]}),
+                row("d", 50, "ui_clicked"), row("e", 5, session="plain")]
+        out = build(rows, catalogue=cat)
+        by = {s["session_id"]: s["products"] for s in out["sessions"]}
+        self.assertEqual(by["plain"], [])
+        got = by["s1"]  # the furthest step first
+        self.assertEqual([(p["product_id"], p["did"], p["price"], p["price_source"]) for p in got], [("P1", "Added to cart", 479.0, "add to cart"), ("P2", "Viewed", None, None)])
+        self.assertEqual(got[0]["name"], "Vitamin C Serum")
+        self.assertEqual(got[0]["at"], (T0 + timedelta(seconds=40)).astimezone(realtime.IST).isoformat())  # the moment the pop-up compares, India time
+
+    def test_a_wishlist_event_is_a_product_event(self):
+        out = build([row("a", 0, "added_to_wishlist", extra={"productName": "Retinol Cream"})], catalogue=fake_catalogue())
+        self.assertEqual([(p["product_id"], p["did"]) for p in out["sessions"][0]["products"]], [("P2", "Wishlist")])
+
+    def test_no_catalogue_means_no_products_and_no_error(self):
+        out = build([row("a", 0, "page_viewed_product_detail", extra={"productName": "Vitamin C Serum"})])
+        self.assertEqual(out["sessions"][0]["products"], [])
+        with patch("mi.price_shoppers.best_products", side_effect=RuntimeError("boom")):  # a failure in the price code never takes the page down
+            out = build([row("a", 0, "page_viewed_product_detail", extra={"productName": "Vitamin C Serum"})], catalogue=fake_catalogue())
+        self.assertEqual((out["total"], out["sessions"][0]["products"]), (1, []))
+
+    def test_a_visit_is_matched_again_only_when_it_has_a_new_product_event(self):
+        from mi import price_shoppers
+        realtime._prod_memo.clear()
+        cat = fake_catalogue()
+        view = row("a", 0, "page_viewed_product_detail", extra={"productName": "Vitamin C Serum"})
+        with patch("mi.price_shoppers.best_products", wraps=price_shoppers.best_products) as spy:
+            first = build([view], catalogue=cat)
+            again = build([view, row("z", 30, "ui_clicked")], catalogue=cat)  # no new product event
+            self.assertEqual(spy.call_count, 1)
+            self.assertEqual(first["sessions"][0]["products"], again["sessions"][0]["products"])
+            more = build([view, row("b", 40, "add_to_cart", extra={"items": [{"item_id": "P1", "item_name": "Vitamin C Serum", "price": 5}]})], catalogue=cat)
+            self.assertEqual(spy.call_count, 2)
+        self.assertEqual(more["sessions"][0]["products"][0]["did"], "Added to cart")
+
+    def test_the_popup_events_carry_their_products(self):
+        rows = [row("a", 0, "page_viewed_product_detail", page="https://roopsee.com/products/p1", extra={"productName": "Vitamin C Serum"}),
+                row("b", 30, "add_to_cart", extra={"items": [{"item_id": "P2", "item_name": "Retinol Cream", "price": 650}]}), row("c", 40, "ui_clicked")]
+        with patch.object(realtime, "_catalogue", return_value=fake_catalogue()):
+            got = realtime.session_events(rows, "s1")
+        self.assertEqual([[(p["product_id"], p["price"]) for p in e.get("products", [])] for e in got], [[("P1", None)], [("P2", 650.0)], []])
+        self.assertEqual(got[1]["at"], (T0 + timedelta(seconds=30)).astimezone(realtime.IST).isoformat())
+        self.assertNotIn("products", realtime.session_events(rows, "s1")[0])  # no catalogue: no buttons
 
     def test_a_session_comes_back_in_the_sessions_page_shape(self):
         rows = [row("a", 0, "page_viewed_product_detail", page="https://roopsee.com/products/serum", extra={"productName": "Serum", "price": 5}, value="9"),
@@ -199,8 +377,8 @@ class Names(unittest.TestCase):
 
     def test_the_local_lookup_reads_the_users_table(self):
         con = duckdb.connect()
-        con.execute("CREATE TABLE raw_users(id VARCHAR, name VARCHAR, phone_no VARCHAR, email VARCHAR)")
-        con.execute("INSERT INTO raw_users VALUES (?, 'Asha', NULL, NULL)", [self.A.upper()])
+        con.execute("CREATE TABLE raw_users(id VARCHAR, name VARCHAR, phone_no VARCHAR, email VARCHAR, role VARCHAR)")
+        con.execute("INSERT INTO raw_users VALUES (?, 'Asha', NULL, NULL, 'admin')", [self.A.upper()])
 
         def local(sql, args):
             cur = con.execute(sql, args)
@@ -209,6 +387,8 @@ class Names(unittest.TestCase):
         with patch.object(realtime, "q", local):
             realtime.name_rows(rows)
         self.assertEqual(rows[0]["who"], "Asha")
+        with patch.object(realtime, "q", local):
+            self.assertEqual(realtime._people_for({self.A})[self.A]["role"], "admin")
 
 
 class EarlierDays(unittest.TestCase):

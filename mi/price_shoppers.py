@@ -427,6 +427,12 @@ def session_products(session_ids: list[str]) -> dict:
                        ORDER BY e.ts, e.id""", [*part, *_EVENT_KEYS, *_EVENT_NAMES]):
             raw[e["id"]] = {"x": e.pop("x")}
             by_session[e["session_id"]].append(e)
+    return best_products(by_session, raw, cat)
+
+
+def best_products(by_session: dict, raw: dict, cat) -> dict:
+    """session_products for events already in hand: `by_session` maps a visit to its product events (id, at, event_name, event_key, path, product_name,
+    order_id), `raw` event id -> {"x": payload text}. Also used by Real Time, whose events are not in the local copy yet."""
     rank = {k: (i, label) for i, (k, label) in enumerate(_ACTIONS)}
     out = {}
     for sid, events in by_session.items():

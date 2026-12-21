@@ -5,6 +5,7 @@ import { Badge, Card, Chips, ExportBtn, Kpi, Search, Skeleton, Table } from '../
 import { CopyBtn, SessionEventsTable } from '../components/profile'
 import FlagRow from '../components/FlagRow'
 import ClarityLink from '../components/ClarityLink'
+import { VisitPrices } from '../components/EventPrices'
 import SessionsOverTime, { MAX_COMPARE } from '../components/SessionsOverTime'
 import Icon from '../components/Icon'
 import { DayInput, addDays, dayName, istDay, minuteOfDay } from '../components/days'
@@ -22,6 +23,14 @@ const pageName = (p) => {
   if (PAGES[x]) return PAGES[x]
   const m = /^\/products\/(.+)$/.exec(x)
   return m ? `Product · ${title(m[1])}` : x
+}
+const WHY = { 'rule:staff_roles': 'a staff account (admin, rider or doctor)', 'rule:admin_pages': 'opened an /admin page', 'rule:dev_hosts': 'a preview or local dev site', 'rule:non_india': 'outside India', 'rule:crawler_ua': 'a crawler or bot' }
+/** Why a session is counted as internal, in words: the server sends "kind:value", or "earlier: ..." when the other pages already hide the visitor or account. */
+const whyText = (w) => {
+  if (!w) return 'Internal: it matches an exclusion rule'
+  const earlier = w.startsWith('earlier: ')
+  const text = (earlier ? w.slice(9) : w).split(', ').map((x) => WHY[x] || (/^\w+:/.test(x) ? x.replace(':', ' "') + '"' : x)).join(', ')
+  return earlier ? `Internal (already hidden on the other pages): ${text}` : `Internal: ${text}`
 }
 const STAGES = ['Browsing', 'Product', 'Cart', 'Checkout', 'Payment', 'Ordered']
 /** Six small steps, filled up to the furthest one the visitor reached. */
@@ -56,8 +65,10 @@ const passesView = (r, only, q) => (only === 'all' || Boolean(r[only]))
 /** The CSV's columns. A name that matches a table column is left out with it when "shown columns only" is ticked. */
 const CSV_FIELDS = [['Last activity', (r) => dt(r.last_at)], ['Started', (r) => dt(r.started_at)], ['Who', 'who'], ['On page', (r) => pageName(r.current)], ['Progress', 'stage_name'],
   ['Place', 'place'], ['Country', 'country'], ['Pincode', 'pincode'], ['Device', 'device'], ['Source', 'source'], ['Campaign', 'campaign'], ['Ad set', 'adset'], ['Ad', 'ad'],
+  ['Products compared', (r) => (r.products || []).map((p) => `${p.did}: ${p.name}`).join('; ')],
   ['Events', 'events'], ['Time on site', (r) => dur(r.duration_s)], ['Last event', 'last_event'], ['Entry page', (r) => pageName(r.entry)],
-  ['Session id', 'session_id'], ['Visitor id', 'visitor_id'], ['User id', 'user_id'], ['IP address', 'ip']]
+  ['Session id', 'session_id'], ['Visitor id', 'visitor_id'], ['User id', 'user_id'], ['IP address', 'ip'],
+  ['Internal', (r) => (r.is_excluded ? 'Yes' : 'No')], ['Why internal', (r) => (r.is_excluded ? whyText(r.excluded_why) : '')]]
 
 /** Who the visit was and where from: the ids can be copied. The user id is there only for a logged-in visitor. */
 function SessionIds({ s }) {
@@ -176,7 +187,7 @@ function SessionPopup({ s, day, date, following, secs, now, onClose }) {
     return () => { clearInterval(t); document.removeEventListener('visibilitychange', vis) }
   }, [following, every_ms, poll])
   useEffect(() => {
-    const key = (e) => { if (e.key === 'Escape') onClose() }
+    const key = (e) => { if (e.key === 'Escape' && !document.querySelector('.modal-back')) onClose() }  // a price pop-up open on top takes the key itself
     document.addEventListener('keydown', key)
     return () => document.removeEventListener('keydown', key)
   }, [onClose])
@@ -188,8 +199,9 @@ function SessionPopup({ s, day, date, following, secs, now, onClose }) {
       <div className="card lv-modal" role="dialog" aria-modal="true" aria-label="Session events">
         <div className="row-between" style={{ gap: 12, alignItems: 'flex-start' }}>
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: 17 }}><b>{s.who}</b> {s.live && <Badge tone="good">live</Badge>} <Recording r={s} day={day} /></div>
+            <div style={{ fontSize: 17 }}><b>{s.who}</b> {s.live && <Badge tone="good">live</Badge>} {s.is_excluded && <Badge tone="bad">internal</Badge>} <Recording r={s} day={day} /></div>
             <div className="muted" style={{ fontSize: 12.5, marginTop: 2 }}>{[s.device, s.source].filter(Boolean).join(' · ')}</div>
+            {s.is_excluded && <div className="muted" style={{ fontSize: 12.5, marginTop: 2 }}>{whyText(s.excluded_why)}. Not counted in the totals.</div>}
             {status && <div className={`lv-live${stale || !following ? ' warn' : ''}`} role="status">{status}</div>}
           </div>
           <button type="button" className="btn small" autoFocus onClick={onClose}>Close</button>
@@ -221,6 +233,8 @@ export default function RealTime() {
   const [flags, setFlags] = usePersisted('realtime.filters.flags', {})
   const [details, setDetails] = usePersisted('realtime.filters.details', {})
   const [open, setOpen] = useState(null)
+  const [priceOf, setPriceOf] = useState(null)  // the products of the visit whose price comparison is open (kept as clicked: the list refreshes under it)
+  const closePrices = useCallback(() => setPriceOf(null), [])
   const [data, setData] = useState(null)
   const [err, setErr] = useState('')
   const [loading, setLoading] = useState(false)
@@ -298,6 +312,7 @@ export default function RealTime() {
   const pickDay = (d) => { setOpen(null); setPicked(d >= today ? '' : d) }
 
   const k = shown?.kpis
+  const internalN = shown ? (showInternal ? shown.total - k.sessions : shown.hidden_sessions) : 0  // internal sessions: shown in the table (not in the totals) or hidden
   const setFlag = (key, state) => setFlags((old) => ({ ...old, [key]: state }))
   const setDetail = (key) => (e) => setDetails((old) => ({ ...old, [key]: e.target.value }))
   const choices = (key) => {
@@ -397,6 +412,8 @@ export default function RealTime() {
             <div className="banner err" role="alert">{date ? 'Could not read this day again' : 'The live feed is behind'}{shown.feed_error ? `: ${shown.feed_error}` : err ? `: ${err}` : ''}. Showing what was last received{stale != null ? ` (${ago(stale)})` : ''}.</div>
           )}
 
+          {shown.warnings?.map((w) => <div key={w} className="banner" role="alert">{w}</div>)}
+
           <div className="kpis">
             {!date && <Kpi label="Live now" value={num(k.live)} note={`active in the last ${Math.round(shown.live_window_s / 60)} min`} onClick={() => setOnly('live')} hint="Show live sessions" />}
             <Kpi label={date ? 'Sessions' : 'Sessions today'} value={num(k.sessions)} note={`${num(k.people)} people`} onClick={() => setOnly('all')} hint="Show all sessions" />
@@ -414,6 +431,7 @@ export default function RealTime() {
                 <Search value={search} onChange={setSearch} placeholder="Search name, page, place, source, campaign, ad set, ad or session id…" />
                 <label className="muted lv-ctl" title="Staff, test, developer and bot traffic is hidden by default, like on the other pages">
                   <input type="checkbox" checked={showInternal} onChange={(e) => setShowInternal(e.target.checked)} /> Include internal / test
+                  {internalN > 0 && <span> ({num(internalN)} {showInternal ? 'shown, not in the totals' : 'hidden'})</span>}
                 </label>
                 <Chips value={view} onChange={setOnly} options={filterOptions} />
               </div>
@@ -421,11 +439,14 @@ export default function RealTime() {
             <Table id="realtime.sessions.v3" resetKey={`${shownDay}|${view}|${q}`} rows={rows} rowId={(r) => r.session_id} onRow={(r) => setOpen(r.session_id)}
               rowClass={(r) => `${r.is_excluded ? 'excluded' : ''} ${r.live ? 'lv-live' : ''}`} empty={view === 'all' && !q ? (date ? 'No sessions on this day.' : 'No sessions yet today.') : 'No sessions match. Try another filter or clear the search.'}
               cols={[
-                { label: 'Last activity', cls: 'nw', sortBy: 'last_at', render: (r) => <>{date ? tod(r.last_at) : <><span className={`lv-dot${r.live ? ' pulse' : ' off'}`} title={r.live ? 'Live' : 'Not active right now'} /> <span title={tod(r.last_at)}>{ago(age(r))}</span></>}{r.is_excluded && <> <Badge tone="bad">internal</Badge></>}</> },
+                { label: 'Last activity', cls: 'nw', sortBy: 'last_at', render: (r) => <>{date ? tod(r.last_at) : <><span className={`lv-dot${r.live ? ' pulse' : ' off'}`} title={r.live ? 'Live' : 'Not active right now'} /> <span title={tod(r.last_at)}>{ago(age(r))}</span></>}{r.is_excluded && <> <span title={whyText(r.excluded_why)}><Badge tone="bad">internal</Badge></span></>}</> },
                 { label: 'Clarity', cls: 'nw', render: (r) => <Recording r={r} day={shownDay} /> },
                 { label: 'Who', cls: 'nw', sortBy: 'who', render: (r) => (r.known ? <b className="trunc" style={{ display: 'inline-block', maxWidth: 200, verticalAlign: 'bottom' }} title={r.who}>{r.who}</b> : <span className="muted">{r.who}</span>) },
                 { label: 'On page', render: (r) => <span className="trunc" style={{ display: 'inline-block', maxWidth: 220 }} title={pretty(r.current)}>{pageName(r.current)}</span> },
                 { label: 'Progress', cls: 'nw', sortBy: 'stage', render: (r) => <Steps n={r.stage} /> },
+                { label: 'Prices', cls: 'nw', render: (r) => (r.products?.length
+                  ? <button type="button" className="btn small no-copy" onClick={(e) => { e.stopPropagation(); setPriceOf(r.products) }} title={r.products.map((p) => `${p.did}: ${p.name}`).join('\n')}>Compare prices{r.products.length > 1 ? ` (${r.products.length})` : ''}</button>
+                  : <span className="muted" title="No product could be identified in this visit">–</span>) },
                 { label: 'Place', render: (r) => (r.place ? <span className="trunc" style={{ display: 'inline-block', maxWidth: 160 }} title={r.place}>{r.place}</span> : <span className="muted">–</span>) },
                 { label: 'Device', cls: 'nw', sortBy: 'device', render: (r) => r.device },
                 { label: 'Source', cls: 'nw', sortBy: 'source', render: (r) => r.source },
@@ -440,6 +461,7 @@ export default function RealTime() {
                 { label: 'Session id', hidden: true, cls: 'mono nw', render: (r) => r.session_id },
               ]} />
           </Card>
+          {priceOf && <VisitPrices products={priceOf} onClose={closePrices} />}
           {open && shown.sessions.find((r) => r.session_id === open) && <SessionPopup s={shown.sessions.find((r) => r.session_id === open)} day={shownDay} date={date} following={live && !date} secs={secs} now={now} onClose={() => setOpen(null)} />}
         </>
       )}

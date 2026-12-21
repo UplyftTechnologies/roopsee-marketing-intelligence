@@ -21,6 +21,7 @@ from .meta import campaign_names
 from .payload import event_params, flat_payload, match_score
 from .sessions import _event_details, _raw_record
 from .supa import ReadOnlySupabase
+from .transform import DEFAULT_RULES
 
 IST = timezone(timedelta(hours=5, minutes=30))
 PAGE = 1000
@@ -47,6 +48,7 @@ _KEYS = {
     "quiz_completed": "quiz_completed", "quiz_submited": "quiz_completed", "quiz_started": "quiz_started",
     "login_successful": "login", "otp_verified": "login", "existing_user_login": "login",
     "search_performed": "search", "assistant_opened": "assistant", "assistant_message_sent": "assistant",
+    "added_to_wishlist": "wishlist",
 }
 KEY_LABEL = {"order_placed": "Ordered", "pay_started": "Payment", "checkout_view": "Checkout", "add_to_cart": "Added to cart",
              "product_view": "Viewed product", "search": "Searched", "login": "Logged in", "quiz_completed": "Quiz done",
@@ -54,6 +56,10 @@ KEY_LABEL = {"order_placed": "Ordered", "pay_started": "Payment", "checkout_view
 # furthest step reached, highest wins
 _STAGE = {"product_view": 1, "add_to_cart": 2, "view_cart": 2, "checkout_view": 3, "address": 3, "pay_started": 4, "order_placed": 5}
 STAGES = ["Browsing", "Product", "Cart", "Checkout", "Payment", "Ordered"]
+
+
+_PRICE_KEYS = ("product_view", "add_to_cart", "wishlist", "order_placed")  # the events with Compare prices: price_shoppers._EVENT_KEYS / _EVENT_NAMES
+_PRICE_NAMES = ("removed_from_wishlist", "moved_cart_item_to_wishlist", "clicked_favorite_item")
 
 
 def event_key(name: str | None) -> str | None:
@@ -99,6 +105,17 @@ def _fetch(sb, start: datetime, end: datetime | None = None) -> list[dict]:
         cursor = last if last > first else last + timedelta(microseconds=1)
 
 
+def _prod_payload(flat: dict) -> str:
+    """The few payload fields that say which product an event is about (what the price pop-up's matcher reads), as JSON."""
+    items = flat.get("items")
+    if isinstance(items, list):
+        items = [{k: i[k] for k in ("item_id", "item_name", "price") if i.get(k) is not None} for i in items[:20] if isinstance(i, dict)]
+    elif not isinstance(items, str) or len(items) > 4000:
+        items = None
+    keep = {"items": items, "product_id": flat.get("product_id"), "productId": flat.get("productId"), "productName": flat.get("productName")}
+    return json.dumps({k: v for k, v in keep.items() if v not in (None, "", [])}, ensure_ascii=False, default=str)
+
+
 def _slim_event(r: dict) -> dict:
     """What the page needs from one row (the payload is read once and not kept)."""
     flat = flat_payload(r.get("extra_data"), r.get("value"))
@@ -106,6 +123,10 @@ def _slim_event(r: dict) -> dict:
     ts = datetime.fromisoformat(r["created_at"]).astimezone(timezone.utc)
     detail = next((str(flat[k]) for k in ("productName", "item_name", "search_term", "order_id", "paymentMethod", "pincode") if flat.get(k)), None)
     pin = next((str(flat[k]).strip() for k in ("pincode", "addressPincode", "deliveryPincode") if flat.get(k)), None)
+    name = r.get("event_name") or ""
+    prod = None
+    if event_key(name) in _PRICE_KEYS or name in _PRICE_NAMES:  # a view, cart, wishlist or order: kept for the Prices column
+        prod = {"x": _prod_payload(flat), "product_name": flat.get("productName") or flat.get("item_name"), "order_id": flat.get("order_id")}
     delivery_city = next((str(flat[k]).strip() for k in ("deliveryCity", "addressCity", "shippingCity") if flat.get(k)), None)
     delivery_state = next((str(flat[k]).strip() for k in ("deliveryState", "addressState", "shippingState") if flat.get(k)), None)
     return {"id": r["id"], "ts": ts, "session": sid, "name": r.get("event_name") or "",
@@ -115,7 +136,8 @@ def _slim_event(r: dict) -> dict:
             "device": r.get("device") or flat.get("device"), "browser": r.get("browser") or "",
             "city": r.get("city") or flat.get("city"), "region": r.get("region") or flat.get("region"),
             "country": r.get("country") or flat.get("country"), "ip": r.get("ip_address") or flat.get("ip"), "detail": detail,
-            "pincode": pin, "delivery_city": delivery_city, "delivery_state": delivery_state}
+            "pincode": pin, "delivery_city": delivery_city, "delivery_state": delivery_state, "prod": prod,
+            "phone": re.sub(r"\D", "", str(flat.get("phone") or ""))[-10:] or None}
 
 
 def refresh(force: bool = False) -> dict:
@@ -216,69 +238,176 @@ def _path(link: str) -> str:
     return (m.group(1) if m and m.group(1) else "/")
 
 
+_rules_fault = {"msg": None}  # why the exclusion list could not be read the last time it was asked for (None: it was read)
+
+
 def _rules() -> list[tuple[str, str]]:
+    """The active exclusion rules, as the other pages use them. When the local database cannot be read (not built yet, or busy) the built-in
+    defaults stand in and the page is told, so internal traffic is not shown as real without a word."""
     try:
-        return [(r["kind"], str(r["v"]).strip().lower()) for r in q("SELECT kind, lower(trim(value)) AS v FROM exclusions WHERE active AND trim(value) <> ''")]
-    except Exception:  # no local database yet: only the built-in checks below apply
-        return []
+        got = [(r["kind"], str(r["v"]).strip().lower()) for r in q("SELECT kind, lower(trim(value)) AS v FROM exclusions WHERE active AND trim(value) <> ''")]
+        _rules_fault["msg"] = None
+        return got
+    except Exception as e:
+        _rules_fault["msg"] = (str(e).strip() or e.__class__.__name__)[:120]
+        return [(kind, str(v).strip().lower()) for kind, v, _ in DEFAULT_RULES]
 
 
-def _hit(e: dict, kind: str, v: str) -> tuple[bool, bool]:
-    """(matches, hides the whole visitor) for one rule on one event."""
-    low = lambda x: str(x or "").strip().lower()  # noqa: E731
+EARLIER_TTL = 60
+_earlier_cache = {"at": -1e9, "visitors": {}, "users": {}}
+
+
+def _earlier() -> dict:
+    """Visitors and accounts the other pages already hide (the local copy's excluded_visitors / excluded_users, which hold what was found on earlier
+    days too). They change on Refresh or when the exclusions are edited, so they are read at most once a minute."""
+    now = time.monotonic()
+    if now - _earlier_cache["at"] >= EARLIER_TTL:
+        try:
+            visitors = {str(r["visitor_key"]): r["reason"] for r in q("SELECT visitor_key, reason FROM excluded_visitors")}
+            users = {str(r["user_id"]).lower(): r["reason"] for r in q("SELECT user_id, reason FROM excluded_users")}
+        except Exception:  # no local copy yet: only what today's events show
+            visitors, users = {}, {}
+        _earlier_cache.update(at=now, visitors=visitors, users=users)
+    return _earlier_cache
+
+
+_STAFF_ROLES = ("admin", "rider", "doctor")
+_COUNTRY = {"in": "india", "us": "united states", "sg": "singapore", "cn": "china", "gb": "united kingdom", "jp": "japan"}  # as in transform.py
+
+
+def _low(x) -> str:
+    return str(x or "").strip().lower()
+
+
+def _digits10(x) -> str:
+    return re.sub(r"\D", "", str(x or ""))[-10:]
+
+
+def _country_key(c) -> str:
+    """The country the way the other pages name it (IN -> india), lower case."""
+    c = _low(c)
+    return _COUNTRY.get(c, c)
+
+
+def _browser_n(b) -> str:
+    """The browser the way the other pages name it: a full user-agent string becomes Chrome / Android WebView / Other."""
+    b = str(b or "")
+    if b.startswith("Mozilla/"):
+        return "Android WebView" if "; wv)" in b else "Chrome" if "Chrome" in b else "Other"
+    return "" if b in ("", "Unknown Browser") else b
+
+
+def _ref_host(ref: str) -> str:
+    m = re.match(r"^(?:https?://)?([^/?#]+)", ref or "", re.I)
+    return re.sub(r"^www\.", "", m.group(1).lower()) if m else ""
+
+
+def _hit(e: dict, kind: str, v: str, acct: dict | None = None) -> tuple[bool, bool]:
+    """(matches, hides the whole visitor) for one rule on one event. `acct` is the logged-in account's row (name, email, phone_no, role), when there is one.
+    Same meaning as EXCL_JOINS / RULE_SQL in transform.py. source / campaign / channel rules judge the whole visit: see _attribution_hit."""
+    acct = acct or {}
     if kind == "name":
-        return low(e["user_name"]) == v, True
+        return v in (_low(e["user_name"]), _low(acct.get("name"))), True
     if kind == "ip":
         ip = str(e["ip"] or "")
         return (ip.startswith(v[:-1]) if v.endswith("*") else ip == v), False
     if kind == "session_id":
-        return low(e["session"]) == v, False
+        return _low(e["session"]) == v, False
     if kind == "user_id":
-        return low(e["user_id"]) == v, True
+        return _low(e["user_id"]) == v, True
     if kind == "visitor_id":
-        return low(e["visitor"]) == v, True
+        return _low(e["visitor"]) == v, True
+    if kind == "phone":
+        want = _digits10(v)
+        return bool(want) and want == (e.get("phone") or _digits10(acct.get("phone_no"))), True
+    if kind == "email":
+        mail = _low(acct.get("email"))
+        return bool(mail) and (mail == v or (v.startswith("@") and mail.endswith(v))), True
     if kind == "host":
         return _host(e["page"]) == v, False
-    if kind in ("country", "region", "city"):
-        return low(e[kind]) == v, False
+    if kind == "country":
+        return _country_key(e["country"]) == v, False
+    if kind in ("region", "city"):
+        return _low(e[kind]) == v, False
     if kind == "device":
-        return low(e["device"]) == v, False
+        return _low(e["device"]) == v, False
     if kind == "browser":
-        return low(e["browser"]) == v, False
+        return v in (_low(_browser_n(e["browser"])), _low(e["browser"])), False
     if kind == "any_text":
-        blob = "|".join(low(e[k]) for k in ("user_name", "ip", "session", "visitor", "user_id", "page", "city"))
+        blob = "|".join(_low(x) for x in (e["user_name"], acct.get("name"), e["ip"], e["session"], e["visitor"], e["user_id"], e.get("phone") or _digits10(acct.get("phone_no")),
+                                          acct.get("email"), e["page"], _ref_host(e["referrer"]), e["city"]))
         return v in blob, True
     if kind == "rule":
+        if v == "staff_roles":
+            return _low(acct.get("role")) in _STAFF_ROLES, True
         if v == "dev_hosts":
             h = _host(e["page"])
-            return h.endswith(".vercel.app") or h.startswith("localhost") or h.startswith("127."), False
+            return h.endswith(".vercel.app") or h.startswith("localhost:") or h.startswith("127."), False
         if v == "admin_pages":
             return _path(e["page"]).startswith("/admin"), True
         if v == "crawler_ua":
             return bool(_BOT.search(e["browser"] or "")), False
         if v == "non_india":
-            c = low(e["country"])
-            return bool(c) and c not in ("in", "india"), False
-    return False, False  # phone / email / channel / role rules need the stitched identity: the other pages still apply them
+            c = _country_key(e["country"])
+            return bool(c) and c != "india", False
+    return False, False  # source / campaign / channel (see _attribution_hit), and rules that are not about visits (real_customer, staff_orders)
 
 
-def _excluded(events: list[dict]) -> tuple[set, dict]:
-    """(sessions to hide, reason per session). A rule that names a person hides all of that visitor's sessions today."""
-    rules = _rules()
-    bad_s, bad_v, why = set(), set(), {}
+NEEDS_ACCOUNT = ("name", "phone", "email", "any_text")
+
+
+def _needs_account(rules) -> bool:
+    return any(k in NEEDS_ACCOUNT or (k == "rule" and v == "staff_roles") for k, v in rules)
+
+
+def _attribution_hit(raw: list[dict], rules) -> str | None:
+    """source / campaign / channel rules: judged on how the visit arrived, like the other pages (the reason, or None)."""
+    mine = [(k, v) for k, v in rules if k in ("source", "campaign", "channel")]
+    if not mine:
+        return None
+    first = raw[0]
+    got = {"source": _low(_source(first).split(" / ")[0]), "channel": _low(_channel(first)), "campaign": _low(_utm(raw)[2]) or "(not set)"}
+    return next((f"{k}:{v}" for k, v in mine if got[k] == v), None)
+
+
+def _excluded(events: list[dict], rules=None, people: dict | None = None, earlier: dict | None = None) -> tuple[set, dict]:
+    """(sessions to hide, reason per session). A rule that names a person hides all of that visitor's, and that account's, sessions in these events;
+    visitors and accounts the other pages already hide (found on earlier days too) stay hidden."""
+    rules = _rules() if rules is None else rules
+    people = people or {}
+    earlier = earlier or {"visitors": {}, "users": {}}
+    seen_v, seen_u = earlier["visitors"], earlier["users"]
+    bad_s, bad_v, bad_u, why = set(), set(), set(), {}
     for e in events:
+        sid = e["session"]
+        acct = people.get(e["user_id"]) if e["user_id"] else None
         for kind, v in rules:
-            hit, by_visitor = _hit(e, kind, v)
+            hit, by_visitor = _hit(e, kind, v, acct)
             if hit:
-                bad_s.add(e["session"])
-                why.setdefault(e["session"], f"{kind}:{v}")
-                if by_visitor and e["visitor"]:
-                    bad_v.add(e["visitor"])
-    if bad_v:
+                bad_s.add(sid)
+                why.setdefault(sid, f"{kind}:{v}")
+                if by_visitor:
+                    if e["visitor"]:
+                        bad_v.add(e["visitor"])
+                    if e["user_id"]:
+                        bad_u.add(e["user_id"])
+        if e["visitor"] in seen_v:
+            bad_s.add(sid)
+            why.setdefault(sid, f"earlier: {seen_v[e['visitor']]}")
+        elif e["user_id"] in seen_u:
+            bad_s.add(sid)
+            why.setdefault(sid, f"earlier: {seen_u[e['user_id']]}")
+    if bad_v or bad_u:
         for e in events:
-            if e["visitor"] in bad_v and e["session"] not in bad_s:
-                bad_s.add(e["session"])
-                why[e["session"]] = "same visitor as an excluded one"
+            sid = e["session"]
+            if sid in bad_s:
+                continue
+            if e["visitor"] and e["visitor"] in bad_v:
+                bad_s.add(sid)
+                why[sid] = "same visitor as an excluded one"
+            elif e["user_id"] and e["user_id"] in bad_u:
+                bad_s.add(sid)
+                why[sid] = "same account as an excluded one"
     return bad_s, why
 
 
@@ -301,14 +430,14 @@ def _people_for(ids: set) -> dict:
     if want:
         found = {}
         try:
-            found = {r["id"]: r for r in q("SELECT lower(id) AS id, name, phone_no, email FROM raw_users WHERE lower(id) IN (SELECT unnest(?::VARCHAR[]))", [want])}
+            found = {r["id"]: r for r in q("SELECT lower(id) AS id, name, phone_no, email, role FROM raw_users WHERE lower(id) IN (SELECT unnest(?::VARCHAR[]))", [want])}
         except Exception:  # no local copy yet
             pass
         ask = [i for i in want if _UUID.match(i) and not _real_name(found.get(i, {}).get("name"))]
         failed = False
         try:
             for n in range(0, len(ask), 100):
-                for r in ReadOnlySupabase().select("users", {"select": "id,name,phone_no,email", "id": f"in.({','.join(ask[n:n + 100])})"}, retries=1):
+                for r in ReadOnlySupabase().select("users", {"select": "id,name,phone_no,email,role", "id": f"in.({','.join(ask[n:n + 100])})"}, retries=1):
                     found[str(r["id"]).lower()] = r
         except Exception:  # the feed itself still shows: these are asked again next time
             failed = True
@@ -461,18 +590,89 @@ def _utm(evs: list[dict]) -> tuple:
     return out.get("utm_content"), out.get("utm_term"), out.get("utm_campaign")
 
 
+# ---------------------------------------------------------------- the Prices column
+CAT_TTL = 300  # the product catalogue only changes on Refresh
+_cat_cache = {"at": -1e9, "cat": None}
+_prod_memo: dict = {}  # visit -> (its product events' signature, its products): a visit is matched again only when it has a new product event
+
+
+def _catalogue():
+    """The catalogue the price pop-up matches events against, read at most every 5 minutes (every minute while there is none). None when there is none yet."""
+    now = time.monotonic()
+    if now - _cat_cache["at"] >= (CAT_TTL if _cat_cache["cat"] else 60):
+        from .price_shoppers import _catalogue_or_none  # here, not at the top: that module registers routes and reads the local copy
+        try:
+            cat = _catalogue_or_none()
+        except Exception:  # no local copy yet
+            cat = None
+        _cat_cache.update(at=now, cat=cat if cat and cat.rows else None)
+        _prod_memo.clear()
+    return _cat_cache["cat"]
+
+
+def _attach_products(rows: list[dict], product_events: dict) -> None:
+    """Adds `products` to each visit row, like the Sessions page's Prices column: the catalogue products of its views, carts, wishlist and orders.
+    The page never fails because of this: with no catalogue, or an error, the lists are empty."""
+    for r in rows:
+        r["products"] = []
+    try:
+        cat = _catalogue()
+        todo = {}
+        for r in rows:
+            sid, pe = r["session_id"], product_events.get(r["session_id"])
+            if not pe or not cat:
+                continue
+            sig = (len(pe), pe[-1]["id"])
+            hit = _prod_memo.get(sid)
+            if hit and hit[0] == sig:
+                r["products"] = hit[1]
+            else:
+                todo[sid] = (sig, pe)
+        if todo:
+            from .price_shoppers import best_products
+            raw, by_session = {}, {}
+            for sid, (_, pe) in todo.items():
+                by_session[sid] = [{"id": e["id"], "at": e["ts"].astimezone(IST).isoformat(), "event_name": e["name"], "event_key": event_key(e["name"]), "path": _path(e["page"]),
+                                    "product_name": e["prod"]["product_name"], "order_id": e["prod"]["order_id"]} for e in pe]
+                raw.update({e["id"]: {"x": e["prod"]["x"]} for e in pe})
+            got = best_products(by_session, raw, cat)
+            by_id = {r["session_id"]: r for r in rows}
+            for sid, (sig, _) in todo.items():
+                _prod_memo[sid] = (sig, got.get(sid, []))
+                by_id[sid]["products"] = got.get(sid, [])
+    except Exception:
+        for r in rows:
+            r["products"] = []
+
+
 def build_sessions(events: list[dict], now: datetime, include_excluded: bool = False) -> dict:
     by: dict[str, list[dict]] = {}
     for e in sorted(events, key=lambda x: (x["ts"], x["id"])):
         by.setdefault(e["session"], []).append(e)
-    bad, why = _excluded(events)
+    rules = _rules()
+    warnings = []
+    if _rules_fault["msg"]:
+        warnings.append(f"The exclusion list could not be read ({_rules_fault['msg']}). The built-in default rules are used until it can be.")
+    people = {}
+    if _needs_account(rules):
+        ids = {e["user_id"] for e in events if e["user_id"]}
+        people = _people_for(ids) if ids else {}
+        if len(people) < len(ids):
+            warnings.append(f"Could not look up {len(ids) - len(people)} accounts, so staff, email and phone rules may miss some sessions for now.")
+    bad, why = _excluded(events, rules, people, _earlier())
     rows, hidden = [], 0
     per_minute = Counter()  # sessions started in each minute of the day (India time), for the graph: also those past MAX_SESSIONS
     dims = _dims()
     k = {"sessions": 0, "live": 0, "events": 0, "carts": 0, "checkouts": 0, "orders": 0, "people": 0}
     people = set()
+    product_events: dict[str, list[dict]] = {}
     for sid, raw in by.items():
         is_bad = sid in bad
+        if not is_bad:
+            hit = _attribution_hit(raw, rules)
+            if hit:
+                is_bad = True
+                why[sid] = hit
         if is_bad and not include_excluded:
             hidden += 1
             continue
@@ -503,6 +703,7 @@ def build_sessions(events: list[dict], now: datetime, include_excluded: bool = F
             "landing": _path(first["page"]),
             "is_excluded": is_bad, "excluded_why": why.get(sid), **attribution(*_utm(evs), dims=dims),
         })
+        product_events[sid] = [e for e in evs if e.get("prod")]
         began = first["ts"].astimezone(IST)
         per_minute[began.hour * 60 + began.minute] += 1
         if not is_bad:
@@ -515,7 +716,9 @@ def build_sessions(events: list[dict], now: datetime, include_excluded: bool = F
             people.add(first["visitor"] or sid)
     k["people"] = len(people)
     rows.sort(key=lambda r: r["last_at"], reverse=True)
-    return {"kpis": k, "hidden_sessions": hidden, "total": len(rows), "per_minute": dict(per_minute), "sessions": rows[:MAX_SESSIONS]}
+    kept = rows[:MAX_SESSIONS]
+    _attach_products(kept, product_events)
+    return {"kpis": k, "hidden_sessions": hidden, "total": len(rows), "per_minute": dict(per_minute), "warnings": warnings, "sessions": kept}
 
 
 # ---------------------------------------------------------------- API
@@ -553,17 +756,18 @@ def _page_type(path: str) -> str:
 _CART_STEPS = ("add_to_cart", "view_cart", "checkout_view", "pay_started", "order_placed")
 
 
-def session_events(rows: list[dict]) -> list[dict]:
+def session_events(rows: list[dict], session_id: str | None = None) -> list[dict]:
     """One session's raw event_log rows as the event list the Sessions page shows (same fields, oldest first), repeats within 2 seconds removed."""
     pairs = sorted(((_slim_event(r), r) for r in rows), key=lambda p: (p[0]["ts"], p[0]["id"]))
     keep = {e["id"] for e in _dedupe([e for e, _ in pairs])}
-    out = []
+    out, texts = [], {}  # texts: event id -> its payload, for the product matcher
     for e, r in pairs:
         if e["id"] not in keep:
             continue
         x = r.get("extra_data")
         x = x if isinstance(x, str) else (json.dumps(x, ensure_ascii=False) if x is not None else None)
         flat = flat_payload(x, r.get("value"))
+        texts[e["id"]] = {"x": x}
         key = event_key(e["name"])
         path = _path(e["page"])
         score, note = match_score(flat)
@@ -573,6 +777,13 @@ def session_events(rows: list[dict]) -> list[dict]:
                     "amount": amount, "search_term": flat.get("search_term"), "city_n": e["city"], "ip": e["ip"], "order_id": flat.get("order_id"),
                     "details": _event_details(r.get("value"), x, key in _CART_STEPS), "raw": _raw_record({**{k: v for k, v in r.items() if k != "extra_data"}, "x": x}),
                     "score": score, "score_note": note, "params": event_params(flat)})
+    try:  # the products behind views, carts, wishlist and orders: the Compare prices buttons
+        cat = _catalogue()
+        if cat and out:
+            from .price_shoppers import tag_events
+            tag_events(session_id or pairs[0][0]["session"], out, texts, cat)
+    except Exception:
+        pass
     return out
 
 
@@ -614,4 +825,4 @@ def realtime_session(session_id: str, date: str | None = None, after: str | None
             rows = []
     if not rows and since is None:
         raise HTTPException(404, missing)
-    return {"session_id": session_id, "incremental": since is not None, "events": session_events(rows)}
+    return {"session_id": session_id, "incremental": since is not None, "events": session_events(rows, session_id)}

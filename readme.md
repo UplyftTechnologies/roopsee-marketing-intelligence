@@ -157,11 +157,17 @@ Today's visits as they happen, grouped by session, or one earlier day chosen wit
 local copy: `mi/realtime.py` asks Supabase `event_log` directly (the same read-only, GET-only client), keeps today's events in memory and, every 10 seconds,
 pulls only the new ones. The first load of the day takes about 15 seconds; later updates about 1 second. An earlier day takes 10-30 seconds the first time and
 is then kept in memory (the last 6 days asked for). The day is the IST calendar day, the date picker of the other pages does not apply, and internal / test /
-bot traffic is hidden by default (tick **Show internal / test traffic** to see it). A session is **live** when its last event is under 5 minutes old. Repeats of the same action
-within 2 seconds count once. The **Clarity** icon (in the table and in a session's pop-up) opens that visit's recording in Microsoft Clarity; a
+bot traffic is hidden by default (tick **Include internal / test** to see it; it shows how many are hidden, and an *internal* badge in the table and the pop-up says why each one is flagged). A session is **live** when its last event is under 5 minutes old. Repeats of the same action
+within 2 seconds count once. The **Prices** column lists the catalogue products a visit viewed, added, wishlisted or ordered, with **Compare prices** (the same pop-up as on Sessions, at the moment of the event); the CSV has them in *Products compared*. The **Clarity** icon (in the table and in a session's pop-up) opens that visit's recording in Microsoft Clarity; a
 visit that is live or has only just ended may not have one there yet. The pop-up also lists the session, visitor and user ids, the IP address and the location. **Who** shows a logged-in visitor's account name, or their phone number (then email) when the account has no name.
-Phone / email / channel exclusion rules need the stitched identity, so they only apply on the other pages after a Refresh (a past day can therefore differ
-by a few sessions from the Sessions page).
+The exclusion list is the one the other pages use, read from the local copy on every update. Every rule kind applies here (name, ip, session / user / visitor id, phone,
+email or @domain, host, country, region, city, device, browser, source, campaign, channel, any text, and the built-in staff_roles, admin_pages, dev_hosts, non_india and
+crawler_ua), with accounts (role, email, phone, name) looked up from the local copy, then Supabase. A rule that names a person hides that visitor's and that
+account's other sessions of the day, and whoever the other pages already hide (`excluded_visitors` / `excluded_users`, which hold what was found on earlier days) stays hidden;
+those two lists change only on Refresh or when exclusions are edited. If the exclusion list cannot be read (the local copy is missing or busy) the built-in default
+rules stand in and a banner says so; if accounts cannot be looked up, a banner warns that staff / email / phone rules may miss some sessions. What is still different
+from the other pages: a visitor is linked to an account only by the events on the day itself, not by the stitched identity map, so a past day can differ by a few
+sessions from the Sessions page until its next Refresh.
 
 **Sessions over time** counts the sessions started per hour or per minute from 12 am; drag the handles under the per-minute graph to zoom. **Bar / Line** switches how it is drawn. **Compare with** draws
 up to 3 other dates over the day on screen, with each date's total and, when today is among them, its total by the current time. The session filters, the
@@ -195,7 +201,7 @@ out of stock, price changes and history. **Refresh all prices** (on the tab) rea
   out from the adds: the rules are at the top of `mi/price_shoppers.py`, checked by `tests/test_price_shoppers.py`.
 - **Lowest ever / Lowest on** (comparison columns): the lowest price ever recorded among us and the matched shop pages, and who asked it.
 - **From a session:** product view, add to cart, wishlist and order events have **Compare prices**, a read-only pop-up with the prices
-  at that moment and now. The Sessions list and **Events → Event rows** have the same button in their **Prices** column.
+  at that moment and now. The Sessions list, **Events → Event rows** and **Real Time** (table and session pop-up) have the same button in their **Prices** column. Real Time matches today's events as they arrive (`mi/realtime.py`, the same matcher in `mi/price_shoppers.py`), so it needs the product catalogue and price history from the local copy, and shows no button until those exist. An order placed in the last few minutes has no button until the next Refresh: the site's `order_placed` event carries the totals but not the items, which come from the order lines.
 - **One product:** the refresh button in a row of the comparison (or in the product's history pop-up) reads only that product and shows
   the result for each shop. It searches again where there is no confirmed match, uses the stored site product lists however old, and does not
   wait after a refusal. It takes the same lock as a full refresh, so only one runs at a time, and it never counts as the last full refresh.
