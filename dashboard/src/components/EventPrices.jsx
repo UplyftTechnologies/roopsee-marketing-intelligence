@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { tod, useApi, useFilters, usePersisted } from '../api'
 import History from '../pages/prices/History'
-import { ALL_OFFERS, OneCtx } from '../pages/prices/common'
+import { DEFAULT_OFFERS, OneCtx } from '../pages/prices/common'
 import '../pages/Prices.css'
 
 const IDLE = { job: null, starting: null, refresh: () => {}, disabled: true }  // nothing can be refreshed from here
@@ -37,7 +37,7 @@ export function VisitPrices({ products, onClose }) {
 /** The price comparison pop-up of a product in a session event. Read-only; changes are made in Price intelligence. */
 export default function EventPrices({ target, onClose }) {
   const f = useFilters()
-  const [offers] = usePersisted('prices.offers', ALL_OFFERS)  // starts with the ticks of Price intelligence
+  const [offers] = usePersisted('prices.offers', DEFAULT_OFFERS)  // starts with the ticks of Price intelligence
   const s = useApi('/prices/product', { product_id: target.product_id, at: target.at, price: target.price || undefined, price_source: target.price_source || undefined })
   const openPrices = (id) => {  // the comparison, searched to this product
     const set = (k, v) => sessionStorage.setItem(`mi:prices.${k}`, JSON.stringify(v))

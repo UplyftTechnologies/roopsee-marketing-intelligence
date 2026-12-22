@@ -9,7 +9,7 @@ import Log from './prices/Log'
 import Review from './prices/Review'
 import Shoppers from './prices/Shoppers'
 import StatusBar from './prices/StatusBar'
-import { ALL_OFFERS, OfferChecks, OneCtx, offersParam, SITES, outcomeLines } from './prices/common'
+import { DEFAULT_OFFERS, OfferChecks, OneCtx, offersParam, SITES, outcomeLines } from './prices/common'
 import './Prices.css'
 
 /** Price intelligence: our catalogue against the live regular prices on Nykaa, Tira and Purplle. Backend: mi/prices.py, mi/price_sites.py
@@ -43,7 +43,7 @@ export default function Prices() {
   const [active, setActive] = usePersisted('prices.active', false)
   const [check, setCheck] = usePersisted('prices.check', false)
   const [sort, setSort] = usePersisted('prices.sort', 'name')
-  const [offers, setOffers] = usePersisted('prices.offers', ALL_OFFERS)  // Roopsee discounts counted in our price: all on by default
+  const [offers, setOffers] = usePersisted('prices.offers', DEFAULT_OFFERS)  // Roopsee discounts counted in our price: only NEW15 is on to begin with
   const filters = { search, setSearch, brand, setBrand, pos, setPos, active, setActive, check, setCheck, sort, setSort }
   const [reviewTarget, setReviewTarget] = useState(null)
   const [histId, setHistId] = useState(null)

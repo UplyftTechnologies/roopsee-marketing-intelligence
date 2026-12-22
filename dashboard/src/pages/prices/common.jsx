@@ -52,7 +52,7 @@ export function ToneLegend() {
 /* ---------- Roopsee offers: what a customer pays for one unit after the ticked offers, in the discount simulator's order ---------- */
 // cart coupon (the best of the ticked ones) → delivery and platform fees → pay online → app. Keep in step with mi/products.py checkout_price().
 export const OFFERS = [['new15', 'New 15'], ['glo10', 'GLO10'], ['flat150', 'FLAT150'], ['flat300', 'FLAT300'], ['flat500', 'FLAT500'], ['fees', 'Delivery + platform fees'], ['online', 'Online Discount'], ['app', 'App Discount']]
-export const ALL_OFFERS = { new15: true, online: true, app: true }  // on by default; the returning-customer coupons and the fees are opt-in
+export const DEFAULT_OFFERS = { new15: true }  // only NEW15 is ticked to begin with; the online and app discounts, the returning-customer coupons and the fees are opt-in
 /** The ticked offers as the `offers` value the server takes, e.g. 'new15,app'. */
 export const offersParam = (sel) => OFFERS.filter(([k]) => sel?.[k]).map(([k]) => k).join(',') || 'none'
 const cut = (paise, percent) => Math.floor((paise * percent + 5000) / 10000) * 100  // a discount rounded half-up to a whole rupee
