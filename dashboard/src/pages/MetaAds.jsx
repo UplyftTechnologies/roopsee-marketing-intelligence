@@ -7,6 +7,7 @@ import MetricChart from '../components/MetricChart'
 import { CopyBtn } from '../components/profile'
 import Placements from './Placements'
 import MetaMap from './MetaMap'
+import MetaTrends from './MetaTrends'
 
 const CARDS = ['m_spend', 'm_clicks', 'm_ctr', 'm_cpc', 'm_sessions', 'm_carts']
 const URL_PARAMS = 'utm_source=facebook&utm_medium=paid_social&utm_campaign={{campaign.id}}&utm_content={{ad.id}}&utm_term={{adset.id}}'
@@ -304,14 +305,14 @@ function AttributionHealth() {
   )
 }
 
-const VIEWS = [{ value: 'spend', label: 'Spend and campaigns' }, { value: 'placements', label: 'Ad placements' }, { value: 'map', label: 'Performance map' }]
+const VIEWS = [{ value: 'spend', label: 'Spend and campaigns' }, { value: 'placements', label: 'Ad placements' }, { value: 'map', label: 'Performance map' }, { value: 'trends', label: 'Ad trends' }]
 
 export default function MetaAds() {
   const [view, setView] = usePersisted('meta.tab', 'spend')
   return (
     <>
       <Chips value={view} onChange={setView} options={VIEWS} />
-      {view === 'placements' ? <Placements /> : view === 'map' ? <MetaMap /> : <SpendView />}
+      {view === 'placements' ? <Placements /> : view === 'map' ? <MetaMap /> : view === 'trends' ? <MetaTrends /> : <SpendView />}
     </>
   )
 }

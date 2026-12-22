@@ -48,26 +48,29 @@ ANSWERED = "('clicked_quiz_option', 'quiz_answer_filled')"
 NOTHING = {"visits": 0, "engaged": 0, "bounced": 0, "quiz_started": 0, "quiz_done": 0, "product": 0, "carts": 0, "checkout_visits": 0, "orders": 0, "revenue": 0.0}
 
 
-def _ours(lo: str, hi: str, include_excluded: bool, by_day: str | None = None) -> dict:
-    """Our visits (and what they did) and orders / revenue per ad (or per day of one ad)."""
+def _ours(lo: str, hi: str, include_excluded: bool, by_day: str | None = None, daily: bool = False) -> dict:
+    """Our visits (and what they did) and orders / revenue per ad (or per day of one ad: by_day = its id).
+    daily: for every ad and day at once, keyed (ad id, date)."""
     if not (_have("session_attrib") and _have("sessions")):
         return {}
     ex = "" if include_excluded else " AND NOT s.is_excluded"
     oex = "" if include_excluded else " AND NOT o.is_excluded"
-    vkey, okey = ("s.date_ist", "o.date_ist") if by_day else ("a.ad_id", "a.ad_id")
+    vkey, okey = ("s.date_ist", "o.date_ist") if by_day else ("a.ad_id || '|' || s.date_ist::VARCHAR", "a.ad_id || '|' || o.date_ist::VARCHAR") if daily else ("a.ad_id", "a.ad_id")
     one_ad, args = (" AND a.ad_id = ?", [by_day]) if by_day else ("", [])
     out: dict = {}
+
+    def key(k):
+        return tuple(str(k).split("|", 1)) if daily else str(k)
     answered = f" OR s.session_id IN (SELECT session_id FROM session_events WHERE event_name IN {ANSWERED})" if _have("session_events") else ""
     for r in q(f"""SELECT {vkey} AS k, count(*) AS visits, count(*) FILTER (WHERE NOT s.is_bounce) AS engaged, count(*) FILTER (WHERE s.is_bounce) AS bounced,
                    count(*) FILTER (WHERE s.f_quiz_start OR s.f_quiz_done{answered}) AS quiz_started, count(*) FILTER (WHERE s.f_quiz_done) AS quiz_done,
                    count(*) FILTER (WHERE s.f_product) AS product, count(*) FILTER (WHERE s.f_cart) AS carts, count(*) FILTER (WHERE s.f_checkout) AS checkout_visits
                    FROM sessions s JOIN session_attrib a USING (session_id) WHERE a.ad_match IN {TIED} AND s.date_ist BETWEEN ? AND ?{ex}{one_ad} GROUP BY 1""", [lo, hi, *args]):
-        k = str(r.pop("k"))
-        out[k] = {**NOTHING, **r}
+        out[key(r.pop("k"))] = {**NOTHING, **r}
     if _have("orders_clean"):
         for r in q(f"""SELECT {okey} AS k, count(*) AS orders, coalesce(sum(o.revenue), 0) AS revenue FROM orders_clean o JOIN session_attrib a ON a.session_id = o.credit_session_id
                        WHERE o.is_valid AND a.ad_match IN {TIED} AND o.date_ist BETWEEN ? AND ?{oex}{one_ad} GROUP BY 1""", [lo, hi, *args]):
-            out.setdefault(str(r["k"]), dict(NOTHING)).update(orders=r["orders"], revenue=float(r["revenue"] or 0))
+            out.setdefault(key(r["k"]), dict(NOTHING)).update(orders=r["orders"], revenue=float(r["revenue"] or 0))
     return out
 
 
@@ -108,20 +111,30 @@ def meta_map(date_from: str | None = None, date_to: str | None = None, include_e
     rows = q(f"""SELECT ad_id, arg_max(ad_name, date) AS ad_name, max(adset_id) AS adset_id, arg_max(adset_name, date) AS adset, max(campaign_id) AS campaign_id, arg_max(campaign_name, date) AS campaign, {NUMBERS}
                  FROM {_insights('date BETWEEN ? AND ? AND ad_id IS NOT NULL')} GROUP BY ad_id HAVING sum(spend) > 0 ORDER BY round(sum(spend), 2) DESC, ad_id""", [lo, hi])
     ents = _entities()
-    media = {r["ad_id"]: r["m"] for r in q("SELECT ad_id, any_value(media_type) AS m FROM session_ads WHERE ad_id IS NOT NULL AND media_type IS NOT NULL GROUP BY 1")} if _have("session_ads") else {}
     ours = _ours(lo, hi, include_excluded)
-    names = campaign_names(q)
+    label = _labeller(ents)
     for r in rows:
         _clean(r)
-        e = ents.get(r["ad_id"], {})
-        ad_name = r.pop("ad_name")
-        r["name"], r["campaign"] = e.get("name") or ad_name or r["ad_id"], names.get(r["campaign_id"], r["campaign"])  # as they are called now
-        r["status"] = e.get("effective_status")
-        r["type"] = ad_type(e, r["name"], media.get(r["ad_id"]))
-        r["image"] = ad_image_url(r["ad_id"])
+        label(r)
         r.update(ours.get(r["ad_id"], NOTHING))
     synced = any(e.get("object_type") for e in ents.values())
     return {"connected": True, "ads": rows, "types": TYPES, "types_synced": synced}
+
+
+def _labeller(ents: dict):
+    """A function that names an ad row the way the map does: its name, campaign, status, type and picture as they are now (not as they were when the money was spent)."""
+    media = {r["ad_id"]: r["m"] for r in q("SELECT ad_id, any_value(media_type) AS m FROM session_ads WHERE ad_id IS NOT NULL AND media_type IS NOT NULL GROUP BY 1")} if _have("session_ads") else {}
+    names = campaign_names(q)
+
+    def label(r: dict) -> dict:
+        e = ents.get(r["ad_id"], {})
+        ad_name = r.pop("ad_name")
+        r["name"], r["campaign"] = e.get("name") or ad_name or r["ad_id"], names.get(r["campaign_id"], r["campaign"])
+        r["status"] = e.get("effective_status")
+        r["type"] = ad_type(e, r["name"], media.get(r["ad_id"]))
+        r["image"] = ad_image_url(r["ad_id"])
+        return r
+    return label
 
 
 @app.get("/api/meta/map/ad")
@@ -139,3 +152,38 @@ def meta_map_ad(ad_id: str, date_from: str | None = None, date_to: str | None = 
     for d, o in ours.items():  # a visit or order on a day without spend still shows
         days.append({"date": d, **{k: 0 for k in (*COLUMNS, *ACTIONS)}, **o})
     return {"ad_id": ad_id, "days": sorted(days, key=lambda r: r["date"])}
+
+
+@app.get("/api/meta/trend")
+def meta_trend(date_from: str | None = None, date_to: str | None = None, include_excluded: bool = False):
+    """Every ad that spent in the dates, day by day (the Ad trends tab). Each ad carries its labels and a sparse list of days; a day holds the same
+    counts as the map (Meta's and ours) plus `reach`. Rates and costs are never sent: the page works them out from summed counts, so a week or
+    several ads together are right, not averages of averages. The page picks which ads to add up, so one request serves every selection."""
+    if not _have("raw_meta_insights") or not one("SELECT count(*) AS n FROM raw_meta_insights")["n"]:
+        return {"connected": False, "ads": []}
+    lo, hi = date_from or "2000-01-01", date_to or "2999-12-31"
+    ads = q("""SELECT ad_id, arg_max(ad_name, date) AS ad_name, max(adset_id) AS adset_id, arg_max(adset_name, date) AS adset, max(campaign_id) AS campaign_id,
+               arg_max(campaign_name, date) AS campaign, sum(spend) AS spend FROM raw_meta_insights WHERE date BETWEEN ? AND ? AND ad_id IS NOT NULL
+               GROUP BY ad_id HAVING sum(spend) > 0 ORDER BY round(sum(spend), 2) DESC, ad_id""", [lo, hi])
+    label = _labeller(_entities())
+    days: dict = {}  # ad id -> {date -> counts}
+    for a in ads:
+        a["spend"] = round(float(a["spend"] or 0), 2)
+        label(a)
+        days[a["ad_id"]] = {}
+    seen = []
+    for r in q(f"SELECT ad_id, date, sum(reach) AS reach, {NUMBERS} FROM {_insights('date BETWEEN ? AND ? AND ad_id IS NOT NULL')} GROUP BY ad_id, date", [lo, hi]):
+        if r["ad_id"] not in days:
+            continue
+        ad_id, d = r.pop("ad_id"), str(r.pop("date"))
+        reach = int(round(float(r.pop("reach") or 0)))
+        days[ad_id][d] = {**_clean(r), "reach": reach, **NOTHING}
+        seen.append(d)
+    ours = _ours(lo, hi, include_excluded, daily=True)
+    for (ad_id, d), o in ours.items():
+        if ad_id in days:
+            days[ad_id].setdefault(d, {**{k: 0 for k in (*COLUMNS, *ACTIONS)}, "reach": 0}).update(o)  # a visit or order on a day without spend still shows
+            seen.append(d)
+    for a in ads:
+        a["days"] = [{"date": d, **v} for d, v in sorted(days[a["ad_id"]].items())]
+    return {"connected": True, "ads": ads, "types": TYPES, "from": date_from or min(seen, default=None), "to": date_to or max(seen, default=None)}

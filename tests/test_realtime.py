@@ -2,6 +2,7 @@
 
 Run:  .venv/Scripts/python -m unittest tests.test_realtime -v
 """
+import json
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
@@ -436,6 +437,128 @@ class EarlierDays(unittest.TestCase):
                 return []
         realtime._fetch(Fake(), start, end)
         self.assertEqual(asked, [[f"gte.{start.isoformat()}", f"lt.{end.isoformat()}"]])
+
+
+DAY = datetime(2026, 12, 9).date()
+DAY_START, DAY_END = realtime._bounds(DAY)
+
+
+def day_row(id, hour, name="page_viewed", **kw):
+    """An event in the middle of DAY (India time), as Supabase would answer it."""
+    r = row(id, 0, name, **kw)
+    r["created_at"] = (DAY_START + timedelta(hours=hour)).isoformat()
+    return r
+
+
+class LocalCopy(unittest.TestCase):
+    """An earlier day comes from the local copy when it holds all of it, from Supabase otherwise (and always when a re-read is forced)."""
+
+    def setUp(self):
+        realtime._past.clear()
+        realtime._prod_memo.clear()
+
+    def local_db(self, rows, pulled=DAY_END + timedelta(hours=3)):
+        con = duckdb.connect()
+        con.execute("SET TimeZone='Asia/Kolkata'")
+        con.execute("CREATE TABLE raw_event_log(id VARCHAR, session_id VARCHAR, visitor_id VARCHAR, user_id VARCHAR, user_name VARCHAR, event_name VARCHAR, page_link VARCHAR, "
+                    "referrer VARCHAR, device VARCHAR, browser VARCHAR, city VARCHAR, region VARCHAR, country VARCHAR, ip_address VARCHAR, created_at TIMESTAMPTZ, value VARCHAR, extra_data JSON)")
+        con.execute("CREATE TABLE etl_runs(step VARCHAR, finished_at TIMESTAMP)")
+        if pulled:
+            con.execute("INSERT INTO etl_runs VALUES ('extract:event_log', ?)", [pulled.astimezone().replace(tzinfo=None)])  # written as the computer's own clock
+        for r in rows:
+            con.execute("INSERT INTO raw_event_log (id, session_id, visitor_id, event_name, page_link, device, city, created_at, extra_data) VALUES (?,?,?,?,?,?,?,?,?)",
+                        [r["id"], r["session_id"], r["visitor_id"], r["event_name"], r["page_link"], r["device"], r["city"], r["created_at"], json.dumps(r["extra_data"])])
+
+        def local(sql, args=()):
+            cur = con.execute(sql, list(args))
+            return [dict(zip([c[0] for c in cur.description], r)) for r in cur.fetchall()]
+        return local
+
+    def read(self, local_rows, supabase_rows, count=None, pulled=DAY_END + timedelta(hours=3), force=False):
+        """The day through the API. count: what Supabase says the day holds (default: as many as it would return); an Exception to refuse."""
+        fetched, counted = [], []
+
+        class Fake:
+            def count(self, table, params, **kw):
+                counted.append(params)
+                n = len(supabase_rows) if count is None else count
+                if isinstance(n, Exception):
+                    raise n
+                return n
+
+            def select(self, table, params, **kw):
+                return []
+
+        def fetch(sb, start, end=None):
+            fetched.append((start, end))
+            return supabase_rows
+        with patch.object(realtime, "q", self.local_db(local_rows, pulled)), patch.object(realtime, "_fetch", fetch), patch.object(realtime, "ReadOnlySupabase", Fake), \
+                patch.object(realtime, "_rules", return_value=[]), patch.object(realtime, "_earlier", return_value={"visitors": {}, "users": {}}):
+            out = realtime.realtime(date=str(DAY), refresh_now=force)
+        return out, fetched, counted
+
+    def test_a_complete_local_day_is_not_read_from_supabase(self):
+        rows = [day_row("a", 9), day_row("b", 10, session="s2"), day_row("c", 11, "add_to_cart", extra={"productName": "Serum"})]
+        out, fetched, counted = self.read(rows, rows)
+        self.assertEqual((fetched, out["source"], out["total"], out["kpis"]["carts"]), ([], "local", 2, 1))
+        self.assertEqual(len(counted), 1)  # one small count to prove nothing is missing
+
+    def test_local_and_supabase_give_the_same_sessions(self):
+        rows = [day_row("a", 9, page="https://roopsee.com/?utm_source=ig&utm_campaign=Winter"), day_row("b", 10, "add_to_cart", extra={"productName": "Serum", "city": "Pune"}),
+                day_row("c", 11, session="s2", page="https://roopsee.com/products/x")]
+        local, _, _ = self.read(rows, rows)
+        realtime._past.clear()
+        remote, fetched, _ = self.read(rows, rows, pulled=None)  # no pull logged: it has to come from Supabase
+        self.assertEqual((local["source"], remote["source"], len(fetched)), ("local", "supabase", 1))
+        for out in (local, remote):
+            out.pop("source"), out.pop("as_of"), out.pop("server_now")
+        self.assertEqual(local, remote)
+
+    def test_a_day_the_local_copy_lacks_rows_of_comes_from_supabase(self):
+        rows = [day_row("a", 9), day_row("b", 10, session="s2")]
+        out, fetched, _ = self.read(rows[:1], rows)  # Supabase counts 2, the copy holds 1
+        self.assertEqual((out["source"], len(fetched), out["total"]), ("supabase", 1, 2))
+
+    def test_a_day_pulled_before_it_ended_comes_from_supabase(self):
+        rows = [day_row("a", 9)]
+        for pulled in (DAY_END - timedelta(hours=1), DAY_END + timedelta(minutes=5), None):  # during the day, and less than 10 minutes after midnight, and never
+            realtime._past.clear()
+            out, fetched, _ = self.read(rows, rows, pulled=pulled)
+            self.assertEqual((out["source"], len(fetched)), ("supabase", 1), pulled)
+
+    def test_a_day_the_local_copy_does_not_have_comes_from_supabase(self):
+        out, fetched, _ = self.read([], [day_row("a", 9)])
+        self.assertEqual((out["source"], len(fetched), out["total"]), ("supabase", 1, 1))
+
+    def test_when_supabase_cannot_count_the_pull_time_decides(self):
+        rows = [day_row("a", 9)]
+        out, fetched, _ = self.read(rows, rows, count=RuntimeError("down"))
+        self.assertEqual((out["source"], fetched), ("local", []))
+
+    def test_a_forced_re_read_goes_to_supabase(self):
+        rows = [day_row("a", 9)]
+        out, fetched, counted = self.read(rows, rows, force=True)
+        self.assertEqual((out["source"], len(fetched), counted), ("supabase", 1, []))
+
+    def test_a_broken_local_copy_falls_back_to_supabase(self):
+        def broken(sql, args=()):
+            raise RuntimeError("database is locked")
+        with patch.object(realtime, "q", broken), patch.object(realtime, "ReadOnlySupabase", object), patch.object(realtime, "_fetch", lambda sb, s, e=None: [day_row("a", 9)]):
+            self.assertIsNone(realtime._local_day(DAY_START, DAY_END))
+
+    def test_the_popup_of_a_local_day_still_reads_the_full_payload_from_supabase(self):
+        # the local copy trims payloads, and the pop-up's raw data view should show the whole event
+        rows = [day_row("a", 9, "page_viewed_product_detail", page="https://roopsee.com/products/serum", extra={"productName": "Serum"}), day_row("c", 11, session="s2")]
+        self.assertEqual(self.read(rows, rows)[0]["source"], "local")
+        asked = []
+
+        class Fake:
+            def select(self, table, params, **kw):
+                asked.append(table)
+                return [rows[0]]
+        with patch.object(realtime, "ReadOnlySupabase", Fake):
+            got = realtime.realtime_session("s1", date=str(DAY))
+        self.assertEqual((asked, [e["id"] for e in got["events"]]), (["event_log"], ["a"]))
 
 
 if __name__ == "__main__":

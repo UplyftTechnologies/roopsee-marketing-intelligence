@@ -115,6 +115,41 @@ class Map(unittest.TestCase):
     def test_without_meta_data(self):
         core.CON.execute("DELETE FROM raw_meta_insights")
         self.assertEqual(M.meta_map(), {"connected": False, "ads": []})
+        self.assertEqual(M.meta_trend(), {"connected": False, "ads": []})
+
+
+class Trend(Map):
+    """The Ad trends tab: every ad day by day. Its days must add up to what the map says for the same ad."""
+
+    def test_the_days_of_each_ad_add_up_to_the_map(self):
+        trend = M.meta_trend("2026-11-01", "2026-11-30")
+        mapped = {a["ad_id"]: a for a in M.meta_map("2026-11-01", "2026-11-30")["ads"]}
+        self.assertEqual([a["ad_id"] for a in trend["ads"]], ["100001", "100002"])  # an ad without spend is not listed
+        for ad in trend["ads"]:
+            for k in ("spend", "impressions", "link_clicks", "lpv", "atc", "purchases", "value", "video_views", "registrations", "visits", "engaged", "bounced", "quiz_started",
+                      "quiz_done", "product", "carts", "checkout_visits", "orders", "revenue"):
+                self.assertAlmostEqual(sum(d[k] for d in ad["days"]), mapped[ad["ad_id"]][k], msg=(ad["ad_id"], k))
+            self.assertEqual(ad["name"], mapped[ad["ad_id"]]["name"])
+
+    def test_a_day_holds_meta_and_our_numbers_and_orders_land_on_their_own_day(self):
+        days = {d["date"]: d for d in next(a for a in M.meta_trend("2026-11-01", "2026-11-30")["ads"] if a["ad_id"] == "100001")["days"]}
+        self.assertEqual(sorted(days), ["2026-11-01", "2026-11-02", "2026-11-03"])
+        self.assertEqual((days["2026-11-02"]["spend"], days["2026-11-02"]["purchases"], days["2026-11-02"]["visits"], days["2026-11-02"]["carts"]), (70.0, 2, 3, 1))
+        self.assertEqual((days["2026-11-03"]["spend"], days["2026-11-03"]["orders"], days["2026-11-03"]["revenue"]), (0, 1, 500.0))  # an order on a day without spend still shows
+        self.assertEqual((days["2026-11-01"]["visits"], days["2026-11-01"]["orders"], days["2026-11-01"]["reach"]), (0, 0, 0))
+
+    def test_hidden_visits_come_back_when_asked_and_the_range_is_kept(self):
+        a = next(a for a in M.meta_trend("2026-11-01", "2026-11-30", True)["ads"] if a["ad_id"] == "100001")
+        self.assertEqual(sum(d["visits"] for d in a["days"]), 4)
+        got = M.meta_trend()
+        self.assertEqual((got["from"], got["to"]), ("2026-11-01", "2026-11-03"))  # no dates asked for: the days there are data for
+        self.assertEqual((M.meta_trend("2026-11-02", "2026-11-02")["from"], len(M.meta_trend("2026-11-02", "2026-11-02")["ads"])), ("2026-11-02", 2))
+
+    def test_without_the_site_tables_only_meta_numbers_show(self):
+        for t in ("session_attrib", "sessions", "orders_clean"):
+            core.CON.execute(f"DROP TABLE {t}")
+        a = M.meta_trend("2026-11-01", "2026-11-30")["ads"][0]
+        self.assertEqual((a["spend"], sum(d["purchases"] for d in a["days"]), sum(d["visits"] for d in a["days"])), (120.0, 3, 0))
 
 
 if __name__ == "__main__":

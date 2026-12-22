@@ -52,6 +52,7 @@ export const METRICS = [
   cost('cp_lpv', 'Cost per landing page view', 'Meta', 'lpv'),
   cost('cp_visit', 'Cost per visit', 'yours', 'visits'),
   cost('cp_quiz', 'Cost per finished quiz', 'yours', 'quiz_done'),
+  cost('cp_order', 'Cost per order', 'yours', 'orders'),
   cost('cp_atc', 'Cost per add-to-cart', 'Meta', 'atc'),
   cost('cp_checkout', 'Cost per checkout', 'Meta', 'checkouts'),
   cost('cp_purchase', 'Cost per purchase', 'Meta', 'purchases'),

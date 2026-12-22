@@ -4,6 +4,7 @@ which only moves on Refresh).
 Read-only: it uses the same GET-only client as the extract. The API keeps today's events in memory and, on each request, pulls only what is
 new (a small overlap is re-read and removed by event id). The day is the IST calendar day; at midnight the memory starts again.
 An earlier day is read once and kept in memory (the last few asked for), and its sessions are built the same way, so days can be compared.
+That read comes from the local copy's raw_event_log when it holds the whole day (see _local_day), else from Supabase; the answer says which (`source`).
 The exclusion rules (internal / test / bot traffic) are applied to the raw rows here, so the page matches the other pages' "hide internal" default.
 """
 import json
@@ -103,6 +104,45 @@ def _fetch(sb, start: datetime, end: datetime | None = None) -> list[dict]:
         last = datetime.fromisoformat(rows[-1]["created_at"])
         first = datetime.fromisoformat(rows[0]["created_at"])
         cursor = last if last > first else last + timedelta(microseconds=1)
+
+
+def _local_rows(sql_where: str, args: list) -> list[dict]:
+    """Rows of the local copy's raw_event_log in the shape Supabase answers with (created_at as text, the payload as text)."""
+    rows = q(f"SELECT {COLUMNS.replace('extra_data', 'extra_data::VARCHAR AS extra_data')} FROM raw_event_log WHERE {sql_where} ORDER BY created_at, id", args)
+    for r in rows:
+        if isinstance(r["created_at"], datetime):
+            r["created_at"] = r["created_at"].isoformat()
+    return rows
+
+
+def _local_synced_after(moment: datetime) -> bool:
+    """True when the last successful pull of events into the local copy finished after `moment`. A pull that failed leaves no row, so this
+    also says the copy is not behind that moment because of a crashed run."""
+    got = q("SELECT max(finished_at) AS t FROM etl_runs WHERE step = 'extract:event_log'")
+    t = got[0]["t"] if got else None
+    return t is not None and t.astimezone(IST) >= moment  # finished_at is the computer's own clock, written without a zone
+
+
+def _local_day(start: datetime, end: datetime) -> list[dict] | None:
+    """One earlier day's events from the local copy, or None when the copy cannot be trusted to hold all of them (never pulled after that day
+    ended, rows missing, the day purged, any error): the caller then reads Supabase, as before.
+    Trusted means: a pull finished at least SETTLED after the day's midnight, and the local row count for the day equals Supabase's own count
+    (one small request). When that count cannot be had, the pull time alone decides."""
+    try:
+        if not _local_synced_after(end + SETTLED):
+            return None
+        have = q("SELECT count(*) AS n FROM raw_event_log WHERE created_at >= ? AND created_at < ?", [start, end])[0]["n"]
+        if not have:
+            return None
+        try:
+            want = ReadOnlySupabase().count("event_log", {"created_at": _between(start, end)})
+        except Exception:
+            want = None
+        if want is not None and want != have:
+            return None
+        return _local_rows("created_at >= ? AND created_at < ?", [start, end])
+    except Exception:
+        return None
 
 
 def _prod_payload(flat: dict) -> str:
@@ -207,13 +247,16 @@ def past_day(day: Date, force: bool = False) -> dict:
                 if day in _past:
                     _past.move_to_end(day)
             return got
-        try:
-            rows = _fetch(ReadOnlySupabase(), start, end)
-        except Exception as e:
-            if got:
-                return {**got, "error": str(e)[:200]}
-            raise HTTPException(502, f"Could not read {day} from Supabase: {str(e)[:200]}")
-        got = {"events": {r["id"]: _slim_event(r) for r in rows}, "as_of": datetime.now(IST), "error": None}
+        rows, source = (None if force else _local_day(start, end)), "local"  # the local copy first (fast); Supabase when it lacks any of the day
+        if rows is None:
+            source = "supabase"
+            try:
+                rows = _fetch(ReadOnlySupabase(), start, end)
+            except Exception as e:
+                if got:
+                    return {**got, "error": str(e)[:200]}
+                raise HTTPException(502, f"Could not read {day} from Supabase: {str(e)[:200]}")
+        got = {"events": {r["id"]: _slim_event(r) for r in rows}, "as_of": datetime.now(IST), "error": None, "source": source}
         with _past_lock:
             _past[day] = got
             _past.move_to_end(day)
@@ -731,11 +774,12 @@ def realtime(include_excluded: bool = False, refresh_now: bool = False, date: st
     with _lock:
         events = list(st["events"].values())
         as_of, err = st["as_of"], st["error"]
+        source = "live" if day is None else st.get("source", "supabase")
     # nothing is "live" on an earlier day, also in the first minutes after its midnight
     seen_at = now if day is None else max(now, _bounds(day)[1] + timedelta(seconds=LIVE_S + 1))
     out = build_sessions(events, seen_at, include_excluded)
     name_rows(out["sessions"])
-    return {"day": str(day or _day_start().date()), "today": day is None, "as_of": as_of.isoformat() if as_of else None, "feed_error": err,
+    return {"day": str(day or _day_start().date()), "today": day is None, "as_of": as_of.isoformat() if as_of else None, "feed_error": err, "source": source,
             "live_window_s": LIVE_S, "stages": STAGES, "server_now": now.isoformat(), **out}
 
 
@@ -811,7 +855,7 @@ def realtime_session(session_id: str, date: str | None = None, after: str | None
     if not known:
         raise HTTPException(404, missing)
     since = _parse_after(after) if day is None else None
-    sb = ReadOnlySupabase()
+    sb = ReadOnlySupabase()  # always Supabase, also for a day listed from the local copy: one session is quick (~0.5 s) and its raw data view should show the full payload, which the local copy trims
     query = {"select": "*", "order": "created_at.asc,id.asc", "limit": 3000}
     if day is not None:
         query["created_at"] = _between(*_bounds(day))

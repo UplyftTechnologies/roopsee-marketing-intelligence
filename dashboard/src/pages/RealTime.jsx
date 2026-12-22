@@ -359,7 +359,7 @@ export default function RealTime() {
           {date && <button type="button" className="btn" onClick={() => pickDay(today)}>Today</button>}
           <span className="rt-when" role="status">
             {date ? dayName(date, today) : loading ? 'Updating…' : `Updated ${ago(Math.max(0, (now - gotAt.current) / 1000))}`}
-            <small>India time</small>
+            <small title={date && shown?.source === 'local' ? 'Read from this computer\'s copy of the event log (complete for this day). Press Refresh data to update the copy.' : undefined}>India time{date && shown?.source ? ` · ${shown.source === 'local' ? 'local copy' : 'Supabase'}` : ''}</small>
           </span>
         </div>
         <div className="rt-group rt-actions">
