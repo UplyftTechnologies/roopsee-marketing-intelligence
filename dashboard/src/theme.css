@@ -518,6 +518,19 @@ tr.x-row > td { background: var(--surface-2); padding: 10px 14px; }
 .skip-content:focus { transform: none; }
 .rail-backdrop { display: none; }
 .rail-group { padding-top: 12px; color: var(--text-secondary); }
+.rail-group-button { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: none; text-align: left; cursor: pointer; font-family: inherit; }
+.rail-group-button:hover { background: var(--hover); }
+.rail-group-name { flex: 1; }
+.rail-group-icon { display: none; }
+.rail-group-button[aria-expanded="false"] .rail-group-chevron { transform: rotate(-90deg); }
+.collapsed .rail-group-button { display: flex; justify-content: center; padding: 10px 0; }
+.collapsed .rail-group-button .rail-group-icon { display: block; }
+.collapsed .rail-group-button .rail-group-name, .collapsed .rail-group-button .rail-group-chevron { display: none; }
+@media (max-width: 900px) {
+  .app.collapsed .rail-group-button { display: flex; justify-content: flex-start; padding: 12px 24px 4px; }
+  .app.collapsed .rail-group-button .rail-group-icon { display: none; }
+  .app.collapsed .rail-group-button .rail-group-name, .app.collapsed .rail-group-button .rail-group-chevron { display: block; }
+}
 .rail-item { height: 35px; }
 .pop-panel { max-height: min(540px, 72vh); overflow: auto; }
 .switch input:focus-visible + i { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -576,8 +589,8 @@ tr.x-row > td { background: var(--surface-2); padding: 10px 14px; }
 /* Section colors carry through the navigation and the report heading. */
 [data-section='Home'], [data-section='Overview'] { --section-tone: light-dark(#245fa6, #8ab4f8); }
 [data-section='Catalog & pricing'] { --section-tone: light-dark(#087568, #65d4c3); }
-[data-section='Sales & checkout'] { --section-tone: light-dark(#965416, #f5bd78); }
-[data-section='Acquisition'] { --section-tone: light-dark(#7546b3, #c6a5ff); }
+[data-section='Orders and Funnels'] { --section-tone: light-dark(#965416, #f5bd78); }
+[data-section='Marketing'] { --section-tone: light-dark(#7546b3, #c6a5ff); }
 [data-section='Customers'] { --section-tone: light-dark(#a43f70, #f5a2ca); }
 [data-section='Diagnostics'] { --section-tone: light-dark(#326b91, #89c8ef); }
 [data-section='Admin'] { --section-tone: light-dark(#586579, #b1bfd4); }

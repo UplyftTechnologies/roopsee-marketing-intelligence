@@ -43,32 +43,32 @@ const Dictionary = lazy(() => import('./pages/Dictionary'))
 
 // [key, label, icon, one-line description (tooltip + page subtitle), component, group]
 const NAV = [
-  ['home', 'Home', 'home', 'What matters right now', Home, ''],
+  ['realtime', 'Real Time', 'pulse', "Live sessions from today's events", RealTime, ''],
+  ['home', 'Home', 'home', 'What matters right now', Home, 'Overview'],
   ['performance', 'Performance', 'chart', 'Traffic, orders and trends over time', Overview, 'Overview'],
-  ['realtime', 'Real Time', 'pulse', "Live sessions from today's events", RealTime, 'Overview'],
-  ['products', 'Products', 'tag', 'Roopsee catalog and offer prices', Products, 'Catalog & pricing'],
-  ['prices', 'Price intelligence', 'trend', 'Compare Roopsee with Nykaa, Tira, Purplle and Myntra', Prices, 'Catalog & pricing'],
-  ['procurement', 'Procurement', 'tag', 'Where to source each product for less', Procurement, 'Catalog & pricing'],
-  ['inventory', 'Inventory', 'box', 'Stock on hand, batches with expiry, purchases and sales', Inventory, 'Catalog & pricing'],
-  ['gmc', 'Merchant Center', 'basket', 'Google clicks, price comparison and product status', Gmc, 'Catalog & pricing'],
-  ['orders', 'Orders', 'receipt', 'Orders, payments and delivery', Orders, 'Sales & checkout'],
-  ['funnel', 'Funnel & checkout', 'funnel', 'Where shoppers drop off', Funnel, 'Sales & checkout'],
-  ['flow', 'Shopper flow', 'split', 'What shoppers do between the purchase steps', ShopperFlow, 'Sales & checkout'],
-  ['journeys', 'Journeys', 'route', 'Shopper journeys across purchase, login, quiz and support', Journeys, 'Sales & checkout'],
-  ['basket', 'Basket & AOV', 'basket', 'What people buy and how to raise order value', Basket, 'Sales & checkout'],
-  ['campaigns', 'Campaigns', 'megaphone', 'Which ads and sources are working', Campaigns, 'Acquisition'],
-  ['meta', 'Meta Ads', 'trend', 'Where ads were shown, and spend joined to your orders', MetaAds, 'Acquisition'],
-  ['deeper', 'Ads & landing pages', 'image', 'What shoppers do after arriving from an ad', Deeper, 'Acquisition'],
-  ['map', 'Map', 'map', 'Orders by delivery address', MapPage, 'Acquisition'],
+  ['sessions', 'Sessions', 'list', 'Visits and their event timelines', Sessions, 'Customers'],
   ['users', 'Users', 'users', 'People and where they are in the journey', Users, 'Customers'],
+  ['events', 'Events', 'pulse', 'Tracked events and their recorded fields', Events, 'Customers'],
   ['audiences', 'Audiences', 'target', 'Find audiences to reach', Audiences, 'Customers'],
   ['cohorts', 'Cohorts & geo', 'globe', 'Who your customers are and where they are from', Cohorts, 'Customers'],
   ['loyalty', 'Retention & LTV', 'loop', 'Who comes back and what they are worth', Loyalty, 'Customers'],
   ['logins', 'Logins', 'login', 'Login activity and account sign-ups', Logins, 'Customers'],
   ['chats', 'Roop chats', 'chat', 'What shoppers ask Roop', Chats, 'Customers'],
   ['searches', 'Searches', 'search', 'What shoppers searched for and what they found', Searches, 'Customers'],
-  ['sessions', 'Sessions', 'list', 'Visits and their event timelines', Sessions, 'Diagnostics'],
-  ['events', 'Events', 'pulse', 'Tracked events and their recorded fields', Events, 'Diagnostics'],
+  ['campaigns', 'Campaigns', 'megaphone', 'Which ads and sources are working', Campaigns, 'Marketing'],
+  ['meta', 'Meta Ads', 'trend', 'Where ads were shown, and spend joined to your orders', MetaAds, 'Marketing'],
+  ['deeper', 'Ads & landing pages', 'image', 'What shoppers do after arriving from an ad', Deeper, 'Marketing'],
+  ['map', 'Map', 'map', 'Orders by delivery address', MapPage, 'Marketing'],
+  ['orders', 'Orders', 'receipt', 'Orders, payments and delivery', Orders, 'Orders and Funnels'],
+  ['funnel', 'Funnel & checkout', 'funnel', 'Where shoppers drop off', Funnel, 'Orders and Funnels'],
+  ['flow', 'Shopper flow', 'split', 'What shoppers do between the purchase steps', ShopperFlow, 'Orders and Funnels'],
+  ['journeys', 'Journeys', 'route', 'Shopper journeys across purchase, login, quiz and support', Journeys, 'Orders and Funnels'],
+  ['basket', 'Basket & AOV', 'basket', 'What people buy and how to raise order value', Basket, 'Orders and Funnels'],
+  ['products', 'Products', 'tag', 'Roopsee catalog and offer prices', Products, 'Catalog & pricing'],
+  ['prices', 'Price intelligence', 'trend', 'Compare Roopsee with Nykaa, Tira, Purplle and Myntra', Prices, 'Catalog & pricing'],
+  ['procurement', 'Procurement', 'tag', 'Where to source each product for less', Procurement, 'Catalog & pricing'],
+  ['inventory', 'Inventory', 'box', 'Stock on hand, batches with expiry, purchases and sales', Inventory, 'Catalog & pricing'],
+  ['gmc', 'Merchant Center', 'basket', 'Google clicks, price comparison and product status', Gmc, 'Catalog & pricing'],
   ['painpoints', 'Pain points', 'alert', 'Where shoppers encountered problems', PainPoints, 'Diagnostics'],
   ['speed', 'Page speed', 'gauge', 'Slow and broken visits', SpeedPage, 'Diagnostics'],
   ['exclusions', 'Exclusions', 'ban', 'Remove internal, test and bot traffic', Exclusions, 'Admin'],
@@ -82,6 +82,7 @@ const EXTRA = [
   ['order', 'Order', 'receipt', 'Everything about one order', OrderPage, 'Orders'],
 ]
 const DETAIL_TABS = { person: 'users', session: 'sessions', order: 'orders' }
+const FOLDABLE_GROUPS = { Diagnostics: 'gauge', 'Catalog & pricing': 'tag', 'Orders and Funnels': 'receipt', Admin: 'sliders' }
 const routeLabel = (key) => [...NAV, ...EXTRA].find(([route]) => route === key)?.[1] || key
 function parseHash() {
   const [path, query = ''] = location.hash.slice(1).split('?')
@@ -110,6 +111,14 @@ const daysBetween = (a, b) => Math.round((new Date(b) - new Date(a)) / 86400000)
 export default function App() {
   const [init] = useState(parseHash)
   const [tab, setTab] = useState(init.tab)
+  const [openGroups, setOpenGroups] = useState(() => {
+    const group = NAV.find(([key]) => key === init.tab)?.[5]
+    return group && FOLDABLE_GROUPS[group] ? { [group]: true } : {}
+  })
+  useEffect(() => {
+    const group = NAV.find(([key]) => key === tab)?.[5]
+    if (group && FOLDABLE_GROUPS[group]) setOpenGroups((current) => ({ ...current, [group]: true }))
+  }, [tab])
   const [prefill, setPrefill] = useState(init.prefill)
   const lastHash = useRef('')
   const [navKey, setNavKey] = useState(0)
@@ -265,7 +274,7 @@ export default function App() {
   const canCompare = !!(from && to)
   const reportCompare = tab !== 'searches' && compare && canCompare
   const prevText = canCompare ? `${fmt(shift(from, -daysBetween(from, to)))} – ${fmt(shift(from, -1))}` : null
-  const cur = [...NAV, ...EXTRA].find((n) => n[0] === tab) || NAV[0]
+  const cur = [...NAV, ...EXTRA].find((n) => n[0] === tab) || NAV.find(([key]) => key === 'home')
   const railActive = tab === 'person' ? 'users' : tab === 'session' ? 'sessions' : tab === 'order' ? 'orders' : tab
   const Page = cur[4]
   const isCatalog = tab === 'products' || tab === 'inventory'  // pages about the shop's own data, not site traffic: no dates, device or traffic filters
@@ -313,14 +322,26 @@ export default function App() {
           <div className="rail-brand"><div className="logo">R</div><div><b>Roopsee</b><small>Marketing Intelligence</small></div></div>
           <nav>
             {NAV.map(([k, label, icon, desc, , group]) => {
-              const header = group && group !== lastGroup ? <div key={`g-${group}`} className="rail-group">{group}</div> : null
+              const foldable = Boolean(FOLDABLE_GROUPS[group])
+              const header = group && group !== lastGroup ? (foldable
+                ? <button type="button" className="rail-group rail-group-button" aria-expanded={Boolean(openGroups[group])} aria-label={group}
+                    onClick={() => {
+                      if (collapsed && window.matchMedia('(min-width: 901px)').matches) {
+                        setCollapsed(false)
+                        setOpenGroups((current) => ({ ...current, [group]: true }))
+                      } else setOpenGroups((current) => ({ ...current, [group]: !current[group] }))
+                    }}>
+                    <Icon name={FOLDABLE_GROUPS[group]} size={20} className="rail-group-icon" />
+                    <span className="rail-group-name">{group}</span><Icon name="chevron" size={15} className="rail-group-chevron" />
+                  </button>
+                : <div className="rail-group">{group}</div>) : null
               lastGroup = group || lastGroup
               return (
                 <div key={k} data-section={group || 'Home'}>
                   {header}
-                  <button type="button" className={`rail-item ${railActive === k ? 'active' : ''}`} onClick={() => { go(k); if (menu) menuButtonRef.current?.focus() }} title={desc} aria-label={label} aria-current={railActive === k ? 'page' : undefined}>
+                  {(!foldable || openGroups[group]) && <button type="button" className={`rail-item ${railActive === k ? 'active' : ''}`} onClick={() => { go(k); if (menu) menuButtonRef.current?.focus() }} title={desc} aria-label={label} aria-current={railActive === k ? 'page' : undefined}>
                     <Icon name={icon} /><span className="rail-label">{label}</span>
-                  </button>
+                  </button>}
                 </div>
               )
             })}
