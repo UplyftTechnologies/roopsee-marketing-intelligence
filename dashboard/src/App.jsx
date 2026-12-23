@@ -44,14 +44,13 @@ const Dictionary = lazy(() => import('./pages/Dictionary'))
 // [key, label, icon, one-line description (tooltip + page subtitle), component, group]
 const NAV = [
   ['realtime', 'Real Time', 'pulse', "Live sessions from today's events", RealTime, ''],
-  ['home', 'Home', 'home', 'What matters right now', Home, 'Overview'],
-  ['performance', 'Performance', 'chart', 'Traffic, orders and trends over time', Overview, 'Overview'],
+  ['home', 'Home', 'home', 'What matters right now', Home, ''],
+  ['performance', 'Performance', 'chart', 'Traffic, orders and trends over time', Overview, ''],
   ['sessions', 'Sessions', 'list', 'Visits and their event timelines', Sessions, 'Customers'],
   ['users', 'Users', 'users', 'People and where they are in the journey', Users, 'Customers'],
   ['events', 'Events', 'pulse', 'Tracked events and their recorded fields', Events, 'Customers'],
   ['audiences', 'Audiences', 'target', 'Find audiences to reach', Audiences, 'Customers'],
   ['cohorts', 'Cohorts & geo', 'globe', 'Who your customers are and where they are from', Cohorts, 'Customers'],
-  ['loyalty', 'Retention & LTV', 'loop', 'Who comes back and what they are worth', Loyalty, 'Customers'],
   ['logins', 'Logins', 'login', 'Login activity and account sign-ups', Logins, 'Customers'],
   ['chats', 'Roop chats', 'chat', 'What shoppers ask Roop', Chats, 'Customers'],
   ['searches', 'Searches', 'search', 'What shoppers searched for and what they found', Searches, 'Customers'],
@@ -64,6 +63,7 @@ const NAV = [
   ['flow', 'Shopper flow', 'split', 'What shoppers do between the purchase steps', ShopperFlow, 'Orders and Funnels'],
   ['journeys', 'Journeys', 'route', 'Shopper journeys across purchase, login, quiz and support', Journeys, 'Orders and Funnels'],
   ['basket', 'Basket & AOV', 'basket', 'What people buy and how to raise order value', Basket, 'Orders and Funnels'],
+  ['loyalty', 'Retention & LTV', 'loop', 'Who comes back and what they are worth', Loyalty, 'Orders and Funnels'],
   ['products', 'Products', 'tag', 'Roopsee catalog and offer prices', Products, 'Catalog & pricing'],
   ['prices', 'Price intelligence', 'trend', 'Compare Roopsee with Nykaa, Tira, Purplle and Myntra', Prices, 'Catalog & pricing'],
   ['procurement', 'Procurement', 'tag', 'Where to source each product for less', Procurement, 'Catalog & pricing'],
@@ -319,7 +319,6 @@ export default function App() {
         <a className="skip-content" href="#main-content" onClick={(e) => { e.preventDefault(); mainRef.current?.focus() }}>Skip to content</a>
         {menu && <button type="button" className="rail-backdrop" tabIndex={-1} aria-label="Close navigation" onClick={() => { setMenu(false); menuButtonRef.current?.focus() }} />}
         <aside className={`rail ${menu ? 'open' : ''}`} aria-label="Main navigation" id="main-navigation" ref={railRef}>
-          <div className="rail-brand"><div className="logo">R</div><div><b>Roopsee</b><small>Marketing Intelligence</small></div></div>
           <nav>
             {NAV.map(([k, label, icon, desc, , group]) => {
               const foldable = Boolean(FOLDABLE_GROUPS[group])
