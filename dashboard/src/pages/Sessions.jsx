@@ -260,7 +260,11 @@ export default function Sessions() {
               ]} />
               <Table key={pain ? 'pain' : oos ? 'oos' : 'all'} id={pain ? 'sessions-pain' : oos ? 'sessions-oos' : COLS_ID} scroll selectable selected={sel} onToggle={toggle} onToggleAll={toggleAll} rowId={(r) => r.session_id}
                 sort={sort} onSort={(k) => setSort(nextSort(sort, k, TEXT_SORTS))}
-                onRow={(r) => f.go('session', { key: r.session_id })} rowClass={(r) => (r.is_excluded ? 'excluded' : '')} cols={[
+                onRow={(r) => f.go('session', { key: r.session_id })} rowClass={(r) => {
+                  const events = (r.key_events || '').split(' > ')
+                  const highlighted = r.key_milestone ?? (r.stage >= 2 || !!r.user_id || events.some((e) => ['add_to_cart', 'checkout_view', 'order_placed', 'login', 'address'].includes(e)))
+                  return `${r.is_excluded ? 'excluded' : ''} ${highlighted ? 'session-key-event' : ''}`.trim()
+                }} cols={[
                   { label: 'Started', cls: 'nw', sortBy: 'started_at', render: (r) => <>{dt(r.started_at)}{r.is_excluded && <div><Badge tone="bad">excluded</Badge></div>}</> },
                   { label: 'Clarity', cls: 'nw', render: (r) => <ClarityLink r={r} from={f.from} to={f.to} /> },
                   { label: 'Prices', cls: 'nw', render: (r) => (r.products?.length

@@ -8,6 +8,8 @@ import EventPrices from './EventPrices'
 
 export const pretty = (p) => { try { return decodeURIComponent(p || '') } catch { return p || '' } }
 const label = (e) => (e.event_key ? KEY_LABEL[e.event_key] || e.event_key : e.event_name.replace(/_/g, ' '))
+const isSessionMilestone = (e) => ['add_to_cart', 'checkout_view', 'order_placed', 'login'].includes(e.event_key)
+  || ['address_saved', 'selected_saved_address'].includes(e.event_name)
 const offset = (s) => {
   if (s < 3600) return `+${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
   return `+${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`
@@ -223,7 +225,7 @@ export function SessionEventsTable({ events, query, onQuery, follow = false, fre
         <span className="muted">{rows.length === all.length ? `${all.length} events` : `${rows.length} of ${all.length} events`}</span>
         {(words.length > 0 || cat !== 'all') && <button type="button" className="btn small" onClick={() => { setQ(''); setCat('all') }}>Clear</button>}
       </div>
-      <Table scroll rows={rows} resetKey={resetKey} empty="No event matches." rowClass={(r) => `${r.e.event_key ? 'key-row' : ''}${fresh?.has(r.e.id) ? ' row-new' : ''}`.trim()}
+      <Table scroll rows={rows} resetKey={resetKey} empty="No event matches." rowClass={(r) => `${r.e.event_key ? 'key-row' : ''} ${isSessionMilestone(r.e) ? 'session-key-event' : ''}${fresh?.has(r.e.id) ? ' row-new' : ''}`.trim()}
         expanded={(r) => (open[r.n] === 'prices' && r.e.products ? <div className="ev-panel"><div className="muted" style={{ marginBottom: 6 }}>Compare the price of:</div>{r.e.products.map((p) => <div key={p.product_id}><button type="button" className="row-btn" onClick={() => setCompare({ ...p, at: r.e.at })}>{p.name}</button></div>)}</div> : open[r.n] === 'raw' ? <RawData e={r.e} panelRef={r.n === rawTarget ? rawPanel : null} /> : open[r.n] === 'details' ? <div className="ev-panel"><Pairs rows={pairs(r.e)} /></div> : null)} cols={[
         { label: '#', cls: 'muted', render: (r) => r.n },
         { label: 'Time', cls: 'nw', render: (r) => tod(r.e.at) },

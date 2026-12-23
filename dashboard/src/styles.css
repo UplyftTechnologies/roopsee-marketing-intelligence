@@ -103,6 +103,9 @@ th.num, td.num { text-align: right; }
 tr.click { cursor: pointer; }
 tr.click:hover td { background: var(--surface-2); }
 tr.excluded td { color: var(--text-muted); }
+tr.session-key-event > td { background: var(--good-bg); }
+tr.session-key-event > td:first-child { box-shadow: inset 4px 0 0 var(--good); }
+tr.session-key-event:hover > td { background: color-mix(in srgb, var(--good-bg) 85%, var(--good)); }
 .mono { font-family: ui-monospace, 'Cascadia Code', Consolas, monospace; font-size: 12px; }
 .muted { color: var(--text-muted); }
 .trunc { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

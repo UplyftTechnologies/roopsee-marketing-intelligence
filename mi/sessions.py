@@ -140,6 +140,7 @@ def sessions(date_from: str | None = None, date_to: str | None = None, include_e
     total = one(f"{ORD_CTE} SELECT count(*) n {SESS_FROM} WHERE {w}", a)["n"]
     rows = q(f"""{ORD_CTE} SELECT s.session_id, s.started_at, s.duration_s, s.events, s.pageviews, s.channel, s.source, s.medium, s.campaign, s.landing_path,
         s.city, s.region, s.country, s.device, s.platform, s.is_app, s.user_id, u.name, {EMAIL} AS email, s.phone10, s.pincode, s.ip, s.visitor_key, s.key_events, CASE WHEN {FLAG_ORDER} THEN 5 ELSE s.stage END AS stage,
+        (coalesce(s.f_cart, false) OR coalesce(s.f_checkout, false) OR {FLAG_ORDER} OR coalesce(s.f_address, false) OR {FLAG_LOGIN}) AS key_milestone,
         s.is_excluded, s.excl_reason, {CAMPAIGN_NAME} AS campaign_name, {ADSET_NAME} AS adset_name, sa.ad_id, {AD_NAME} AS ad_name, sa.adset_id, sa.ad_match, sa.ad_raw, coalesce(jy.chat_opened, false) AS roop_opened, coalesce(jy.chat_asked, false) AS roop_asked, coalesce(o.n_orders, 0) AS order_count, o.order_value, o.other_value AS order_other_value, o.statuses AS order_statuses
         {SESS_FROM} WHERE {w} ORDER BY {order} {d} NULLS LAST, s.started_at DESC, s.session_id LIMIT ? OFFSET ?""", [*a, max(1, min(int(limit), 5000)), max(0, offset)])
     from .price_shoppers import session_products  # the products each visit touched (the Prices column)

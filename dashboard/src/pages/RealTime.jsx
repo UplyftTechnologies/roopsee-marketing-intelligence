@@ -441,7 +441,7 @@ export default function RealTime() {
               </div>
             )}>
             <Table id="realtime.sessions.v3" resetKey={`${shownDay}|${view}|${q}`} rows={rows} rowId={(r) => r.session_id} onRow={(r) => setOpen(r.session_id)}
-              rowClass={(r) => `${r.is_excluded ? 'excluded' : ''} ${r.live ? 'lv-live' : ''}`} empty={view === 'all' && !q ? (date ? 'No sessions on this day.' : 'No sessions yet today.') : 'No sessions match. Try another filter or clear the search.'}
+              rowClass={(r) => `${r.is_excluded ? 'excluded' : ''} ${r.live ? 'lv-live' : ''} ${r.cart || r.checkout || r.ordered || r.saved_address || r.login_now ? 'session-key-event' : ''}`} empty={view === 'all' && !q ? (date ? 'No sessions on this day.' : 'No sessions yet today.') : 'No sessions match. Try another filter or clear the search.'}
               cols={[
                 { label: 'Last activity', cls: 'nw', sortBy: 'last_at', render: (r) => <>{date ? tod(r.last_at) : <><span className={`lv-dot${r.live ? ' pulse' : ' off'}`} title={r.live ? 'Live' : 'Not active right now'} /> <span title={tod(r.last_at)}>{ago(age(r))}</span></>}{r.is_excluded && <> <span title={whyText(r.excluded_why)}><Badge tone="bad">internal</Badge></span></>}</> },
                 { label: 'Clarity', cls: 'nw', render: (r) => <Recording r={r} day={shownDay} /> },

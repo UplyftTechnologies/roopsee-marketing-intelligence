@@ -738,6 +738,7 @@ def build_sessions(events: list[dict], now: datetime, include_excluded: bool = F
             "country": next((e["country"] for e in evs if e["country"]), None),
             "place": loc or first["country"] or "", "source": _source(first), "channel": _channel(first), "stage": stage, "stage_name": STAGES[stage],
             "product_view": "product_view" in keys, "cart": "add_to_cart" in keys, "checkout": "checkout_view" in keys, "ordered": "order_placed" in keys,
+            "saved_address": any(e["name"] in ("address_saved", "selected_saved_address") for e in evs),
             "pay": "pay_started" in keys, "login": "login" in keys or any(e["user_id"] for e in evs), "login_now": "login" in keys, "quiz": "quiz_completed" in keys,
             "search": "search" in keys, "roop": any(e["name"] == "assistant_opened" for e in evs), "roop_asked": any(e["name"] == "assistant_message_sent" for e in evs), "address": "address" in keys,
             "location": bool(pins), "pincode": pins, "city": first["city"], "region": first["region"],
