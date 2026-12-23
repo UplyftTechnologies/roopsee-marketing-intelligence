@@ -8,6 +8,7 @@ import ClarityLink from '../components/ClarityLink'
 import { VisitPrices } from '../components/EventPrices'
 import SessionsOverTime, { MAX_COMPARE } from '../components/SessionsOverTime'
 import Icon from '../components/Icon'
+import AdStats from '../components/AdStats'
 import { DayInput, addDays, dayName, istDay, minuteOfDay } from '../components/days'
 
 const INTERVALS = [[5, '5 seconds'], [10, '10 seconds'], [30, '30 seconds'], [60, '1 minute'], [300, '5 minutes']]  // 10 seconds is the default
@@ -423,6 +424,9 @@ export default function RealTime() {
           </div>
 
           <SessionsOverTime key={shownDay} series={series} today={today} onAdd={addCompare} onRemove={removeCompare} onRetry={retryDay} note={note} />
+
+          <AdStats rows={rows} today={!date} nowMinute={minuteOfDay(shown.server_now)} details={details} cut={shown.total > shown.sessions.length}
+            onPick={(key, value) => setDetails((old) => ({ ...old, [key]: value }))} />
 
           <Card title={date ? `Sessions on ${dayName(date, today)}` : "Today's sessions"} sub={`Click a row to see its events.${shown.total > shown.sessions.length ? ` Showing the latest ${shown.sessions.length} of ${num(shown.total)}.` : ''}`}
             right={<ExportBtn rows={rows} fields={CSV_FIELDS} name={`realtime-sessions-for-${shownDay}`} />}
