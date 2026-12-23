@@ -73,7 +73,7 @@ export default function StatusBar({ st, onChange, onReview }) {
               <div className="pi-menu">
                 <button type="button" className="btn" disabled={job.running || !!busy || st.needs_pull} onClick={() => { close(); refresh({ recheck: true }) }}>Search again + refresh</button>
                 <p>Refreshes all prices and also searches again for everything not available or waiting for review. Your own decisions are kept.</p>
-                <p>Regular prices on Nykaa, Tira and Purplle. Report dates apply to Roopsee activity only.</p>
+                <p>Regular prices on Nykaa, Tira, Purplle and Myntra. Report dates apply to Roopsee activity only.</p>
                 <p>{sh.enabled ? `Shared through Supabase · this computer is “${sh.me}”${sh.last_sync ? ` · last sync ${dt(sh.last_sync)}` : ''}` : 'Prices are kept on this computer only. To share them, see docs/price-sync.md.'}</p>
               </div>
             )}

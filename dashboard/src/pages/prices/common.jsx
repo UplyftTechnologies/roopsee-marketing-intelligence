@@ -2,8 +2,8 @@ import { createContext, useContext, useEffect, useState } from 'react'
 import Icon from '../../components/Icon'
 import { dt, inr } from '../../api'
 
-export const SITES = [['nykaa', 'Nykaa'], ['tira', 'Tira'], ['purplle', 'Purplle']]
-export const COLOR = { nykaa: 'var(--series-1)', tira: 'var(--series-2)', purplle: 'var(--series-3)' }
+export const SITES = [['nykaa', 'Nykaa'], ['tira', 'Tira'], ['purplle', 'Purplle'], ['myntra', 'Myntra']]
+export const COLOR = { nykaa: 'var(--series-1)', tira: 'var(--series-2)', purplle: 'var(--series-3)', myntra: 'var(--series-4)' }
 export const siteName = (k) => SITES.find(([x]) => x === k)?.[1] || k
 export const STATE_TEXT = { priced: 'Priced', review: 'To review', not_available: 'Not available', unchecked: 'Not checked' }
 

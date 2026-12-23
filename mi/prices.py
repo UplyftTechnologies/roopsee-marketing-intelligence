@@ -1,4 +1,4 @@
-"""Price intelligence: our catalogue (master_products) against the live prices on Nykaa, Tira and Purplle, and what it means.
+"""Price intelligence: our catalogue (master_products) against the live prices on Nykaa, Tira, Purplle and Myntra, and what it means.
 
 One "Refresh prices" run (button on the tab; python -m mi.cli prices from a terminal) does, for each site in parallel, one page at a time:
   1. find the product page of every catalogue product not matched yet (the link in the sheet when it points at that site; else the site's
@@ -12,7 +12,8 @@ Tables (user data like the exclusion rules: a data rebuild never drops them):
   price_matches    (product_id, site) -> url, status (matched / review / none / rejected), method (sheet / barcode / name / you), confidence
   price_snapshots  every page read: price, mrp, offer_price, in_stock, stock_qty, discount, error
   price_runs       one row per Refresh prices run
-  price_index      the product pages each site lists (its sitemap), refreshed weekly, for matching
+  price_index      the product pages each site lists (its sitemap), refreshed weekly, for matching. For a site whose list is huge (Myntra: mostly
+                   fashion) only the pages of OUR brands are kept; price_index_keys says which brands the stored list was built for
   price_own        our own price of every product at each run
 With sharing on (mi/price_sync.py, docs/price-sync.md) these are a copy of the tables in Supabase that all computers use; the sitemap list stays local.
 The comparison uses the REGULAR competitor price (Nykaa's offer price for some customers is a note only) and the latest price read for each product,
@@ -23,6 +24,7 @@ Our price = master_products "Selling Price" / "MRP". The hand-typed competitor p
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -57,6 +59,7 @@ CREATE TABLE IF NOT EXISTS price_matches (product_id VARCHAR, site VARCHAR, url 
 CREATE TABLE IF NOT EXISTS price_snapshots (run_id BIGINT, product_id VARCHAR, site VARCHAR, url VARCHAR, fetched_at TIMESTAMP, ok BOOLEAN, error VARCHAR,
   price DOUBLE, mrp DOUBLE, offer_price DOUBLE, in_stock BOOLEAN, stock_qty BIGINT, discount VARCHAR, page_name VARCHAR, page_size VARCHAR);
 CREATE TABLE IF NOT EXISTS price_index (site VARCHAR, url VARCHAR, words VARCHAR, fetched_at TIMESTAMP);
+CREATE TABLE IF NOT EXISTS price_index_keys (site VARCHAR, key VARCHAR);
 CREATE TABLE IF NOT EXISTS price_own (run_id BIGINT, product_id VARCHAR, price DOUBLE, mrp DOUBLE, fetched_at TIMESTAMP, synced BOOLEAN);
 CREATE TABLE IF NOT EXISTS price_sync_state (key VARCHAR PRIMARY KEY, value VARCHAR);
 -- columns for sharing, added to tables of earlier versions too
@@ -145,11 +148,27 @@ def _seed_from_sheet(products: list[dict], have: dict) -> None:
             _save_match(p["product_id"], s, url=u, status="matched", method="sheet", confidence=1.0, matched_name=None)
 
 
-def _index(site: str, status, stop, reuse: bool = False) -> list[dict]:
-    """The site's product pages (from its sitemap), re-read when older than a week. reuse: any stored list will do (one-product runs)."""
+def _covered(site: str) -> set | None:
+    """The brands (their link spellings) a filtered site's stored list was built for; None for a site whose list is kept whole."""
+    if site not in P.FILTERED:
+        return None
+    return {r["key"] for r in q("SELECT key FROM price_index_keys WHERE site = ?", [site])}
+
+
+def _index(site: str, status, stop, reuse: bool = False, keys: list | None = None) -> list[dict]:
+    """The site's product pages (from its sitemap), re-read when older than a week. reuse: any stored list will do (one-product runs).
+    keys: for a filtered site, the brands of the catalogue; the list is also re-read when a brand has been added since it was built."""
     last = one("SELECT max(fetched_at) AS t FROM price_index WHERE site = ?", [site]).get("t")
-    if not last or (not reuse and datetime.now() - last > INDEX_MAX_AGE):
-        urls = P.sitemap_urls(site, progress=lambda m: status(phase=m), stop=stop)
+    covered = _covered(site)
+    new_brand = covered is not None and bool(set(keys or ()) - covered)
+    if not last or (not reuse and (datetime.now() - last > INDEX_MAX_AGE or new_brand)):
+        extra = {}
+        if covered is not None:
+            if not keys:
+                raise RuntimeError(f"the catalogue has no brands to look for on {P.LABEL[site]}")
+            pat = re.compile("|".join(re.escape(k) for k in keys))
+            extra["keep"] = lambda u: bool(pat.search(P._alnum(P.slug_text(u))))  # the same test the brand lookup uses (_brand_pages)
+        urls = P.sitemap_urls(site, progress=lambda m: status(phase=m), stop=stop, **extra)
         if urls and not stop():
             import pandas as pd
             df = pd.DataFrame({"url": urls, "words": [P.slug_text(u) for u in urls]})
@@ -159,6 +178,9 @@ def _index(site: str, status, stop, reuse: bool = False) -> list[dict]:
                 cur.register("_pi", df)
                 cur.execute("INSERT INTO price_index SELECT ?, url, words, now() FROM _pi", [site])
                 cur.unregister("_pi")
+                if covered is not None:
+                    cur.execute("DELETE FROM price_index_keys WHERE site = ?", [site])
+                    cur.executemany("INSERT INTO price_index_keys VALUES (?, ?)", [[site, k] for k in keys])
     return one("SELECT count(*) AS n FROM price_index WHERE site = ?", [site])["n"]
 
 
@@ -238,8 +260,9 @@ def _run_site(site: str, run_id: int, products: list[dict], only: set | None, re
             need.append(p)
     if need:
         status(phase=f"loading the {P.LABEL[site]} product list")
-        if not _index(site, status, stop, reuse=quick):
+        if not _index(site, status, stop, reuse=quick, keys=sorted({k for x in products for k in P.brand_keys(x.get("brand"))})):
             raise RuntimeError(f"could not read the {P.LABEL[site]} product list (sitemap)")
+        covered = _covered(site)
         brand_cache: dict = {}
         status(phase="finding our products", total=len(need), done=0)
         for i, p in enumerate(need, 1):
@@ -247,6 +270,10 @@ def _run_site(site: str, run_id: int, products: list[dict], only: set | None, re
                 return
             seen = have.get((p["product_id"], site))
             m = seen or {}
+            bk = set(P.brand_keys(p.get("brand")))
+            if quick and covered is not None and bk and not bk & covered:  # a one-product run uses the stored list, which was built before this brand was added
+                status(problem=f"the {P.LABEL[site]} product list does not have the brand {p.get('brand')} yet: press Refresh prices (all products) once to read it again")
+                continue
             cands = _candidates(p, _brand_pages(site, p.get("brand"), brand_cache), m.get("rejected") or [])
             status(done=i)
             if not cands:

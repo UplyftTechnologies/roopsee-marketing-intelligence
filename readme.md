@@ -192,9 +192,9 @@ visits, a "What went wrong" column and a way back. The rules are in `mi/pain_fil
 ## Price intelligence (competitor prices)
 
 The **Price intelligence** tab compares every product in the product sheet (`master_products`) with its live **regular** price on
-**Nykaa, Tira and Purplle**: where we cost more or less, by brand and category, revenue at risk, price-sensitive products, competitors
+**Nykaa, Tira, Purplle and Myntra**: where we cost more or less, by brand and category, revenue at risk, price-sensitive products, competitors
 out of stock, price changes and history. **Refresh all prices** (on the tab) reads the latest prices; from a terminal:
-`.venv/Scripts/python -m mi.cli prices [nykaa|tira|purplle]` (stop the dashboard first, DuckDB has one writer).
+`.venv/Scripts/python -m mi.cli prices [nykaa|tira|purplle|myntra]` (stop the dashboard first, DuckDB has one writer).
 
 - **Price vs shoppers** (tab): prices with views, add to carts, checkout and orders by day (separate graphs by default, or one combined chart; products and visit lists can be searched), who left checkout and at what price,
   who saw a higher price than today's (win-back), and cart rate by price gap. Checkout events carry no product list, so carts are worked
@@ -211,7 +211,9 @@ out of stock, price changes and history. **Refresh all prices** (on the tab) rea
   time per site with a 3-4 s pause. A full refresh takes about 15-20 minutes; the first one also loads each site's product list (refreshed weekly).
 - **Matching:** the link in the sheet when it points at the site (nykaaman.com links are read on nykaa.com); else brand + name + size from the
   site's product list. Purplle pages carry the barcode, so a Purplle match is automatic only when it equals `bar_code` in the sheet.
-  Anything uncertain waits in **Review matches** (confirm, reject or paste the link); decisions are kept.
+  Myntra: its sitemap lists ~8 million mostly-fashion pages, so only the pages of our brands are stored (`price_index_keys` says which brands;
+  the list is read again when a brand is added, else weekly). A Myntra page lists every size with its own price: the one of our size is used.
+  Reading the whole Myntra list takes about 15-20 minutes. Anything uncertain waits in **Review matches** (confirm, reject or paste the link); decisions are kept.
 - **Our price** is the sheet's Selling Price / MRP. The hand-typed `Nykaa Price` / `Tira Price` / `Broadway Price` columns are not used.
 - **Storage**: prices are stored in `data/mi.duckdb` (`price_matches`, `price_snapshots`, `price_own`, `price_runs`, `price_index`),
   which a data rebuild never drops. Optionally they are **shared between computers** through Supabase: see [docs/price-sync.md](docs/price-sync.md).

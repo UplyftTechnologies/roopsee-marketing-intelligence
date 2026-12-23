@@ -12,7 +12,7 @@ import StatusBar from './prices/StatusBar'
 import { DEFAULT_OFFERS, OfferChecks, OneCtx, offersParam, SITES, outcomeLines } from './prices/common'
 import './Prices.css'
 
-/** Price intelligence: our catalogue against the live regular prices on Nykaa, Tira and Purplle. Backend: mi/prices.py, mi/price_sites.py
+/** Price intelligence: our catalogue against the live regular prices on Nykaa, Tira, Purplle and Myntra. Backend: mi/prices.py, mi/price_sites.py
  *  Parts in ./prices/: StatusBar, Comparison, History (pop-up), Analysis, Review, Log; common.jsx holds what they share. */
 
 /** What a one-product refresh ended with, in view wherever the page is scrolled. Failures stay until closed. */

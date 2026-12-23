@@ -12,24 +12,35 @@ Where each site keeps its numbers (checked in the Nov 2026 feasibility test; if 
            products (e.g. "Hess Inc", ₹1,199): never read prices from anywhere else.
   purplle  JSON-LD Product: offers.price / availability, sku "PPLB<barcode>"; MRP from the page script (mrp:"599",ourPrice:467), which also keeps
            the price of a sold-out product.
+  myntra   window.__myx .pdpData: price.discounted (price) / price.mrp, sizes[]: one entry per size of the product (each its own Myntra style, so
+           its own page) with available, allSizesList (the "brand_size" value is the pack size, e.g. "100ML") and sizeSellerData (discountedPrice, mrp,
+           availableCount). Product links are /<Category>/<Brand>/<name>/<id>/buy. Its product list is huge (about 270 sitemap files, mostly fashion),
+           so only the pages of OUR brands are kept (see sitemap_urls keep=).
 """
 from __future__ import annotations
 
+import gzip
+import html
 import json
 import logging
 import random
 import re
 import time
 import unicodedata
+from urllib.parse import unquote_plus
 
-SITES = ("nykaa", "tira", "purplle")
-LABEL = {"nykaa": "Nykaa", "tira": "Tira", "purplle": "Purplle"}
-HOSTS = {"nykaa": ("www.nykaa.com", "nykaa.com"), "tira": ("www.tirabeauty.com", "tirabeauty.com"), "purplle": ("www.purplle.com", "purplle.com")}
+SITES = ("nykaa", "tira", "purplle", "myntra")
+LABEL = {"nykaa": "Nykaa", "tira": "Tira", "purplle": "Purplle", "myntra": "Myntra"}
+HOSTS = {"nykaa": ("www.nykaa.com", "nykaa.com"), "tira": ("www.tirabeauty.com", "tirabeauty.com"), "purplle": ("www.purplle.com", "purplle.com"),
+         "myntra": ("www.myntra.com", "myntra.com")}
 SITEMAPS = {  # where each site lists its product pages (from its robots.txt)
     "nykaa": "https://www.nykaa.com/sitemap-v2/sitemap-products-index.xml",
     "tira": "https://www.tirabeauty.com/sitemap.xml",
     "purplle": "https://www.purplle.com/sitemap/products/product-reviews.xml",
+    "myntra": "https://www.myntra.com/sitemap-index.xml.gz",
 }
+MYNTRA_PRODUCT = re.compile(r"/\d{5,}(/buy)?$")  # a Myntra product link ends in its style id (and /buy)
+FILTERED = ("myntra",)  # sites whose product list is too big to keep whole: only the pages of our brands are stored (sitemap_urls keep=)
 PAUSE = (3.0, 4.5)  # seconds between two pages of the same site (random in this range)
 
 
@@ -121,6 +132,13 @@ def _get(url: str, timeout: int) -> str:
             time.sleep(5)
             continue
         body = p.body
+        if isinstance(body, (bytes, bytearray)) and body[:2] == b"\x1f\x8b":  # a .gz file (Myntra's sitemaps) arrives as it is
+            try:
+                body = gzip.decompress(body)
+            except (OSError, EOFError) as e:
+                last = f"unreadable .gz file ({type(e).__name__})"
+                time.sleep(5)
+                continue
         return body.decode("utf-8", "ignore") if isinstance(body, (bytes, bytearray)) else str(body)
     raise RuntimeError(last or "fetch failed")
 
@@ -143,11 +161,15 @@ def canonical_url(url: str) -> str | None:
     s = site_of(u)
     if not s:
         return None
+    if s == "myntra":
+        u = html.unescape(u)  # its sitemaps write & as &amp;
     u = re.sub(r"[?#].*$", "", u)
     u = re.sub(r"^https?://(www\.)?nykaaman\.com", "https://www.nykaa.com", u)
     u = re.sub(r"^http://", "https://", u)
     if s == "purplle":
         u = re.sub(r"/reviews/?$", "", u)
+    if s == "myntra" and not MYNTRA_PRODUCT.search(u):
+        return None  # a category or brand page, not a product
     return u
 
 
@@ -227,7 +249,44 @@ def read_purplle(body: str) -> dict:
             "in_stock": in_stock, "stock_qty": None, "size": None, "discount": None, "ean": ean.group(1) if ean else None}
 
 
-READERS = {"nykaa": read_nykaa, "tira": read_tira, "purplle": read_purplle}
+def read_myntra(body: str) -> dict:
+    pd = ((_assigned_json(body, "__myx") or {}).get("pdpData")) or {}
+    if not pd.get("name"):
+        raise ValueError("Myntra page layout not recognised (no product data)")
+    sizes = [s for s in (pd.get("sizes") or []) if isinstance(s, dict)]
+
+    def one(s):
+        offers = [o for o in (s.get("sizeSellerData") or []) if _num(o.get("discountedPrice"))]
+        live = [o for o in offers if (o.get("availableCount") or 0) > 0] or offers  # the cheapest seller that has stock, else the cheapest
+        o = min(live, key=lambda x: _num(x["discountedPrice"])) if live else {}
+        brand_size = next((a.get("sizeValue") for a in (s.get("allSizesList") or []) if a.get("scaleCode") == "brand_size"), None)
+        if not re.search(r"\d", str(brand_size or "")):
+            brand_size = None  # some pages hold the placeholder "Brand Size" here: the real size is then only in the name (the other label is a range, "5-6gm")
+        net = (s.get("netQuantity") or [{}])[0]
+        size = brand_size or (f"{net['quantity']}{net['unit']}" if net.get("quantity") and net.get("unit") else None)
+        return {"price": _num(o.get("discountedPrice")), "mrp": _num(o.get("mrp")), "offer_price": None, "in_stock": bool(s.get("available")),
+                "stock_qty": sum(int(x.get("availableCount") or 0) for x in offers) if offers else None, "size": size}
+    # every size of the product is listed (each one its own Myntra style): the headline is the size of THIS page, the others are kept as
+    # variants so the caller can pick the one that matches ours (fit_size)
+    own = [s for s in sizes if s.get("originalStyle")] or sizes
+    head = one(own[0]) if own else {}
+    if own and not head.get("size"):  # no usable size field: the page's own size is the one written in its name ("... - 5 g")
+        m = SIZE_RE.search(norm(pd["name"]).replace(" .", "."))
+        head["size"] = m.group(0) if m else None
+    pr = pd.get("price") or {}
+    price, mrp = _num(pr.get("discounted")) or head.get("price"), _num(pr.get("mrp")) or _num(pd.get("mrp")) or head.get("mrp")
+    variants = []
+    for s in sizes:
+        v = one(s)
+        if own and s is own[0]:  # this page's own size: fill the gaps from the headline
+            v["price"], v["mrp"], v["size"] = v["price"] or price, v["mrp"] or mrp, v["size"] or head.get("size")
+        if v["size"]:
+            variants.append(v)
+    return {"name": pd["name"], "price": price, "mrp": mrp, "offer_price": None, "in_stock": any(s.get("available") for s in own),
+            "stock_qty": head.get("stock_qty"), "size": head.get("size"), "discount": None, "ean": None, "variants": variants}
+
+
+READERS = {"nykaa": read_nykaa, "tira": read_tira, "purplle": read_purplle, "myntra": read_myntra}
 
 
 def fit_size(got: dict, ours: set) -> tuple[dict, str | None]:
@@ -256,11 +315,30 @@ def read(site: str, body: str) -> dict:
 
 
 # ---------------------------------------------------------------- sitemaps (the list of every product page of a site)
-def sitemap_urls(site: str, progress=lambda m: None, stop=lambda: False) -> list[str]:
-    """Every product page a site lists in its sitemaps (canonical links)."""
+def sitemap_urls(site: str, progress=lambda m: None, stop=lambda: False, keep=None) -> list[str]:
+    """Every product page a site lists in its sitemaps (canonical links). keep: for a huge list, a test a link must pass to be kept."""
     def locs(x):
         return re.findall(r"<loc>\s*([^<]+?)\s*</loc>", x)
     idx = locs(fetch(SITEMAPS[site], timeout=90))
+    if site == "myntra":
+        files = [u for u in idx if "sitemap-bolt-cms-" in u]  # the product pages (the others list category and campaign pages)
+        out, failed = set(), 0
+        for i, f in enumerate(files, 1):
+            if stop():
+                break
+            progress(f"reading the {LABEL[site]} product list ({i}/{len(files)})")
+            pause()
+            try:
+                body = fetch(f, timeout=120)
+            except Blocked:
+                raise
+            except Exception:  # one file of ~270 failing is skipped (its products are found at the next weekly read); many failing is a real problem
+                failed += 1
+                if failed > max(3, len(files) // 20):
+                    raise
+                continue
+            out.update(u for u in (canonical_url(x) for x in locs(body)) if u and u.endswith("/buy") and (keep is None or keep(u)))
+        return sorted(out)
     if site == "purplle":
         return sorted({canonical_url(u) for u in idx if "/product/" in u} - {None})
     files = [u for u in idx if ("sitemap-products-" in u if site == "nykaa" else "/sitemap/products/" in u)]
@@ -310,8 +388,11 @@ def size_verdict(ours: set, theirs: set) -> str:
 
 
 def slug_text(url: str) -> str:
-    """The words of a product link: nykaa /<slug>/p/<id>, tira /product/<slug>-<id>, purplle /product/<slug>."""
+    """The words of a product link: nykaa /<slug>/p/<id>, tira /product/<slug>-<id>, purplle /product/<slug>, myntra /<category>/<brand>/<name>/<id>/buy."""
     path = re.sub(r"^https?://[^/]+", "", url)
+    my = re.match(r"/[^/]+/([^/]+)/([^/]+)/\d+/buy$", path) if "myntra.com" in url else None  # /<Category>/<Brand>/<name>/<id>/buy: brand and name
+    if my:
+        return norm(unquote_plus(f"{my.group(1)} {my.group(2)}").replace("-", " "))
     m = re.match(r"/([^/]+)/p/\d+", path) or re.match(r"/product/([^/?#]+)", path)
     slug = m.group(1) if m else path
     if "tirabeauty" in url:

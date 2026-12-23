@@ -41,7 +41,7 @@
 .pi-bar-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .pi-menu { display: grid; gap: 8px; }
 .pi-menu p { margin: 0; color: var(--text-secondary); font-size: 12px; line-height: 1.4; }
-.pi-progress-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; padding-top: 10px; border-top: 1px solid var(--grid); }
+.pi-progress-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 16px; padding-top: 10px; border-top: 1px solid var(--grid); }
 .pi-progress-head { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 4px; font-size: 12px; }
 .pi-progress-head span { color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pi-progress { height: 6px; margin-bottom: 3px; background: var(--surface-2); border-radius: 3px; overflow: hidden; }
@@ -118,7 +118,7 @@
 .pi-modal-head { display: flex; align-items: start; gap: 12px; }
 .pi-modal-title { flex: 1; min-width: 0; }
 .pi-modal-title h3 { margin: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
-.pi-shopcards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.pi-shopcards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
 .pi-shopcard { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; padding: 10px; border: 1px solid var(--border); border-radius: 8px; }
 .pi-shopcard[class*='tone-'] { border-color: var(--tone); background: color-mix(in srgb, var(--tone) 7%, transparent); }
 .pi-low { border: 1px solid var(--border); color: var(--text-primary); }

@@ -8,7 +8,7 @@ access     say which Supabase key is in use and what it can do (never prints the
 slim       one-off: remove duplicated fields and tracking plumbing from stored event payloads, then shrink the file (stop the dashboard first)
 compact    shrink the database file after deleting data (stop the dashboard first)
 purge      python -m mi.cli purge 365 [--yes]   delete raw events older than N days (dry run unless --yes)
-prices     python -m mi.cli prices [nykaa|tira|purplle]   refresh competitor prices (same as the button on the Price intelligence tab)
+prices     python -m mi.cli prices [nykaa|tira|purplle|myntra]   refresh competitor prices (same as the button on the Price intelligence tab)
 prices-check  check the shared price key (read only; docs/price-sync.md)
 gmc        python -m mi.cli gmc check | register <email> | sync   Google Merchant Center (docs/google-merchant.md)
 
@@ -104,7 +104,7 @@ def main(argv: list[str]) -> int:
         core.CON = connect()
         try:
             prices.price_init(core.CON)
-            sites = [a for a in argv[1:] if a in ("nykaa", "tira", "purplle")] or None
+            sites = [a for a in argv[1:] if a in __import__("mi.price_sites", fromlist=["SITES"]).SITES] or None
             prices.start_price_run(sites, wait=True)
             for site, st in prices.PRICE_JOB["sites"].items():
                 print(f"{site:8s} {st.get('phase')}: {st.get('ok', 0)} prices read, {st.get('failed', 0)} failed" + (f"  ({st['error']})" if st.get("error") else ""))

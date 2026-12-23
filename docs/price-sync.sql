@@ -44,7 +44,7 @@ create table if not exists public.mi_price_runs (
 create table if not exists public.mi_price_snapshots (
   run_id      uuid not null references public.mi_price_runs (run_id),
   product_id  text not null,
-  site        text not null check (site in ('nykaa', 'tira', 'purplle')),
+  site        text not null check (site in ('nykaa', 'tira', 'purplle', 'myntra')),
   url         text,
   fetched_at  timestamptz not null,                   -- worked out by the database from "how long ago", so a wrong computer clock does not matter
   received_at timestamptz not null default now(),     -- when it arrived here: what a computer uses to download only what is new
@@ -76,7 +76,7 @@ create index if not exists mi_price_own_received on public.mi_price_own (receive
 
 create table if not exists public.mi_price_matches (
   product_id   text not null,
-  site         text not null check (site in ('nykaa', 'tira', 'purplle')),
+  site         text not null check (site in ('nykaa', 'tira', 'purplle', 'myntra')),
   url          text,
   status       text not null check (status in ('matched', 'review', 'none', 'rejected')),
   method       text,                                  -- 'you' = a person decided it

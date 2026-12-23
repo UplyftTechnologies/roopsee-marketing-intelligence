@@ -47,7 +47,7 @@ const NAV = [
   ['performance', 'Performance', 'chart', 'Traffic, orders and trends over time', Overview, 'Overview'],
   ['realtime', 'Real Time', 'pulse', "Live sessions from today's events", RealTime, 'Overview'],
   ['products', 'Products', 'tag', 'Roopsee catalog and offer prices', Products, 'Catalog & pricing'],
-  ['prices', 'Price intelligence', 'trend', 'Compare Roopsee with Nykaa, Tira and Purplle', Prices, 'Catalog & pricing'],
+  ['prices', 'Price intelligence', 'trend', 'Compare Roopsee with Nykaa, Tira, Purplle and Myntra', Prices, 'Catalog & pricing'],
   ['procurement', 'Procurement', 'tag', 'Where to source each product for less', Procurement, 'Catalog & pricing'],
   ['inventory', 'Inventory', 'box', 'Stock on hand, batches with expiry, purchases and sales', Inventory, 'Catalog & pricing'],
   ['gmc', 'Merchant Center', 'basket', 'Google clicks, price comparison and product status', Gmc, 'Catalog & pricing'],

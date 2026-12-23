@@ -908,7 +908,7 @@ class PriceTab(unittest.TestCase):
         self.assertLessEqual(k["dearer_10"], k["dearer"])
 
     def test_matches_have_known_states(self):
-        bad = one("SELECT count(*) AS n FROM price_matches WHERE status NOT IN ('matched', 'review', 'none', 'rejected') OR site NOT IN ('nykaa', 'tira', 'purplle')")
+        bad = one("SELECT count(*) AS n FROM price_matches WHERE status NOT IN ('matched', 'review', 'none', 'rejected') OR site NOT IN ('nykaa', 'tira', 'purplle', 'myntra')")
         self.assertEqual(bad["n"], 0)
         self.assertEqual(one("SELECT count(*) AS n FROM price_matches WHERE status = 'matched' AND url IS NULL")["n"], 0)
 

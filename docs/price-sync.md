@@ -9,6 +9,9 @@ stored in Supabase. The rest of the dashboard still only reads from Supabase: sh
    It is safe to run again, and must be run again after the file changes.
 2. Run the two **check queries** at the end of the file and read the results.
 
+**Already set up before Myntra was added?** Run [`price-sync-add-myntra.sql`](price-sync-add-myntra.sql) once in the same SQL Editor. Until you do, Supabase
+refuses every Myntra reading and match, so Myntra prices stay on the computer that read them. (A project set up from the current `price-sync.sql` allows Myntra already.)
+
 ## Set up on each computer
 
 ```
