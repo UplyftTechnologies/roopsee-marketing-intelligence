@@ -95,6 +95,15 @@ function parseHash() {
 }
 const iso = (d) => d.toISOString().slice(0, 10)
 const shift = (s, n) => { const d = new Date(s + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return iso(d) }
+const calendarMonths = () => {
+  const now = new Date()
+  const year = now.getFullYear()
+  const month = now.getMonth()
+  const today = `${year}-${String(month + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+  const start = iso(new Date(Date.UTC(year, month, 1)))
+  const previousStart = iso(new Date(Date.UTC(year, month - 1, 1)))
+  return [['This month', start, today], ['Last month', previousStart, shift(start, -1)]]
+}
 const fmt = (s) => (s ? new Date(s + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '')
 const daysBetween = (a, b) => Math.round((new Date(b) - new Date(a)) / 86400000) + 1
 
@@ -249,7 +258,7 @@ export default function App() {
 
   const presets = last ? [
     ['Today', last, last], ['Yesterday', shift(last, -1), shift(last, -1)], ['Last 7 days', shift(last, -6), last],
-    ['Last 30 days', shift(last, -29), last], ['All time', '', ''],
+    ['Last 30 days', shift(last, -29), last], ...calendarMonths(), ['All time', '', ''],
   ] : []
   const active = presets.find(([, f, t]) => f === from && t === to)?.[0]
   const rangeText = from && to ? (from === to ? fmt(from) : `${fmt(from)} – ${fmt(to)}`) : first ? `${fmt(first)} – ${fmt(last)}` : 'All time'
@@ -297,7 +306,7 @@ export default function App() {
 
   return (
     <FilterCtx.Provider value={ctx}>
-      <div className={`app ${collapsed ? 'collapsed' : ''}`}>
+      <div className={`app ${collapsed ? 'collapsed' : ''}`} data-section={cur[5] || 'Home'}>
         <a className="skip-content" href="#main-content" onClick={(e) => { e.preventDefault(); mainRef.current?.focus() }}>Skip to content</a>
         {menu && <button type="button" className="rail-backdrop" tabIndex={-1} aria-label="Close navigation" onClick={() => { setMenu(false); menuButtonRef.current?.focus() }} />}
         <aside className={`rail ${menu ? 'open' : ''}`} aria-label="Main navigation" id="main-navigation" ref={railRef}>
@@ -307,7 +316,7 @@ export default function App() {
               const header = group && group !== lastGroup ? <div key={`g-${group}`} className="rail-group">{group}</div> : null
               lastGroup = group || lastGroup
               return (
-                <div key={k}>
+                <div key={k} data-section={group || 'Home'}>
                   {header}
                   <button type="button" className={`rail-item ${railActive === k ? 'active' : ''}`} onClick={() => { go(k); if (menu) menuButtonRef.current?.focus() }} title={desc} aria-label={label} aria-current={railActive === k ? 'page' : undefined}>
                     <Icon name={icon} /><span className="rail-label">{label}</span>

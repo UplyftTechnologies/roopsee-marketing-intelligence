@@ -572,3 +572,55 @@ tr.x-row > td { background: var(--surface-2); padding: 10px 14px; }
 .ev-share { color: var(--text-muted); font-size: 11px; text-align: right; font-variant-numeric: tabular-nums; }
 .ev-more { margin-top: 4px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; }
 .ev-more:hover { text-decoration: underline; }
+
+/* Section colors carry through the navigation and the report heading. */
+[data-section='Home'], [data-section='Overview'] { --section-tone: light-dark(#245fa6, #8ab4f8); }
+[data-section='Catalog & pricing'] { --section-tone: light-dark(#087568, #65d4c3); }
+[data-section='Sales & checkout'] { --section-tone: light-dark(#965416, #f5bd78); }
+[data-section='Acquisition'] { --section-tone: light-dark(#7546b3, #c6a5ff); }
+[data-section='Customers'] { --section-tone: light-dark(#a43f70, #f5a2ca); }
+[data-section='Diagnostics'] { --section-tone: light-dark(#326b91, #89c8ef); }
+[data-section='Admin'] { --section-tone: light-dark(#586579, #b1bfd4); }
+[data-section='Users'], [data-section='Sessions'], [data-section='Orders'] { --section-tone: var(--accent); }
+
+.rail {
+  background: light-dark(#f6f8fc, #191d25);
+  border-right-color: light-dark(#dce3ed, #343d4b);
+}
+.rail-brand .logo {
+  background: linear-gradient(135deg, #245fa6, #6553bd);
+  color: #fff;
+  box-shadow: 0 2px 6px #245fa633;
+}
+.rail [data-section] .rail-item svg { color: var(--section-tone); }
+.rail [data-section] .rail-group { color: var(--section-tone); font-weight: 650; }
+.rail [data-section] .rail-item:hover {
+  background: color-mix(in srgb, var(--section-tone) 9%, var(--rail-surface, var(--surface-1)));
+}
+.rail [data-section] .rail-item.active {
+  color: var(--section-tone);
+  background: color-mix(in srgb, var(--section-tone) 15%, var(--surface-1));
+  box-shadow: inset 3px 0 var(--section-tone);
+  font-weight: 650;
+}
+.topbar2 { border-top: 3px solid var(--section-tone, var(--accent)); }
+.page-title .crumb { color: var(--section-tone, var(--text-secondary)); }
+.topbar2 h1 { font-weight: 600; }
+
+/* A repeating palette distinguishes adjacent metrics at a glance. */
+.home-metrics > .sc:nth-child(4n + 1), .kpis > .kpi:nth-child(4n + 1) { --tile-tone: light-dark(#245fa6, #8ab4f8); }
+.home-metrics > .sc:nth-child(4n + 2), .kpis > .kpi:nth-child(4n + 2) { --tile-tone: light-dark(#087568, #65d4c3); }
+.home-metrics > .sc:nth-child(4n + 3), .kpis > .kpi:nth-child(4n + 3) { --tile-tone: light-dark(#7546b3, #c6a5ff); }
+.home-metrics > .sc:nth-child(4n + 4), .kpis > .kpi:nth-child(4n + 4) { --tile-tone: light-dark(#965416, #f5bd78); }
+.home-metrics > .sc:nth-child(5) { --tile-tone: light-dark(#a43f70, #f5a2ca); }
+.home-metrics > .sc, .kpis > .kpi {
+  background: linear-gradient(150deg, color-mix(in srgb, var(--tile-tone) 7%, var(--surface-1)), var(--surface-1) 75%);
+  box-shadow: inset 0 3px var(--tile-tone);
+}
+.home-metrics > .sc.active {
+  background: color-mix(in srgb, var(--tile-tone) 12%, var(--surface-1));
+  border-bottom-color: var(--tile-tone);
+}
+.home-metrics .sc-value, .kpis .kpi .value { color: var(--tile-tone, var(--text-primary)); }
+.card-head h3 { color: var(--text-primary); }
+.rt th { background: color-mix(in srgb, var(--section-tone, var(--accent)) 6%, var(--surface-1)); }
