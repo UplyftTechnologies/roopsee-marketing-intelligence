@@ -15,6 +15,17 @@ export const niceStatus = (s) => (s || '–').replace(/_/g, ' ')
 const SCOPES = [['sales', 'Sales', 'Orders that count as sales (paid or cash on delivery), excluding test and internal orders'], ['all', 'All orders', 'Every real order, including ones where payment was cancelled or is pending'],
   ['unpaid', 'Payment cancelled / pending', 'Orders that never completed payment'], ['internal', 'Internal & test', 'Test orders and orders from staff accounts or excluded customers']]
 const TEXT_SORTS = ['customer_name', 'city', 'status', 'payment_method', 'coupon_code']
+const COLUMN_FILTERS = [
+  ['order_id', 'Order id'], ['customer', 'Customer'], ['phone', 'Phone'], ['email', 'Email'], ['city', 'City'], ['state', 'State'], ['pincode', 'Pincode'],
+  ['channel', 'Channel'], ['credit_channel', 'Credited to'], ['campaign', 'Campaign'], ['adset', 'Ad set'], ['ad', 'Ad'], ['campaign_tag', 'Campaign tag'],
+  ['items', 'Items'], ['device', 'Device'], ['rider', 'Rider'], ['payment_status', 'Payment status'], ['failure_reason', 'Failure reason'],
+  ['delivered', 'Delivery'], ['nth_order', 'Customer order #'],
+]
+const RANGE_FILTERS = [
+  ['min_total', 'Order value from'], ['max_total', 'Order value to'], ['min_products_total', 'Items total from'], ['max_products_total', 'Items total to'],
+  ['min_coupon_discount', 'Coupon discount from'], ['max_coupon_discount', 'Coupon discount to'], ['min_delivery_fee', 'Delivery fee from'],
+  ['max_delivery_fee', 'Delivery fee to'], ['min_wallet_used', 'Wallet used from'], ['max_wallet_used', 'Wallet used to'],
+]
 
 /** Multi-select chips for filter values. */
 function MultiPick({ label, options, value, onChange }) {
@@ -40,10 +51,12 @@ function OrdersTable() {
   const [payment, setPayment] = usePersisted('orders.payment', sh?.payment ?? [], fresh)
   const [coupon, setCoupon] = usePersisted('orders.coupon', sh?.coupon ?? '', fresh)
   const [search, setSearch] = usePersisted('orders.search', sh?.search ?? '', fresh)
+  const [columnFilters, setColumnFilters] = usePersisted('orders.columnFilters', sh?.columnFilters ?? {}, fresh)
   const [place, setPlace] = usePersisted('orders.place', sh?.place ?? pre, fresh)
   const [sort, setSort] = usePersisted('orders.sort', sh?.sort ?? { key: 'ts', dir: 'desc' }, !!sh)
   const [limit, setLimit] = usePersisted('orders.limit', sh?.limit ?? 25, !!sh)
-  const filters = { scope, status: status.join(',') || undefined, payment: payment.join(',') || undefined, coupon: coupon || undefined, search, state: place?.state, city: place?.city, pincode: place?.pincode, sort: sort.key, direction: sort.dir, limit }
+  const activeColumnFilters = Object.fromEntries(Object.entries(columnFilters).filter(([, value]) => value !== '' && value != null))
+  const filters = { scope, status: status.join(',') || undefined, payment: payment.join(',') || undefined, coupon: coupon || undefined, search, state: place?.state, city: place?.city, pincode: place?.pincode, ...activeColumnFilters, sort: sort.key, direction: sort.dir, limit }
   const [offset, setOffset] = usePageOffset('orders', [filters, f.from, f.to, f.includeExcluded, f.deviceType, f.salesBasis])
   const s = useApi('/orders', { ...filters, offset })
   return (
@@ -57,7 +70,7 @@ function OrdersTable() {
       )}
       <div className="chip-row">
         <Search value={search} onChange={setSearch} placeholder="Search order id, name, phone, email, city, pincode, coupon…" />
-        <ShareLink tab="orders" state={{ scope, status, payment, coupon, search, place, sort }} />
+        <ShareLink tab="orders" state={{ scope, status, payment, coupon, search, place, sort, columnFilters }} />
       </div>
       <div className="chip-row" role="group" aria-label="Which orders">
         {SCOPES.map(([k, l, tip]) => <button key={k} type="button" title={tip} className={`chip ${scope === k ? 'on' : ''}`} onClick={() => setScope(k)}>{l}</button>)}
@@ -65,17 +78,45 @@ function OrdersTable() {
       <Loading state={s}>
         {({ rows, total, summary, options }) => (
           <>
-            <Card title="Order filters" sub="Filter by status, payment method or coupon">
+            <Card title="Order filters" sub="Choose a chip to filter by a column; date range is set above">
               <MultiPick label="Status" options={options.statuses} value={status} onChange={setStatus} />
               <div style={{ marginTop: 6 }}><MultiPick label="Payment" options={options.payment_methods} value={payment} onChange={setPayment} /></div>
               <div className="chip-row" style={{ marginTop: 6 }}>
-                <span className="muted" style={{ fontSize: 12, minWidth: 74 }}>Coupon</span>
-                <select className="field" value={coupon} onChange={(e) => setCoupon(e.target.value)} aria-label="Coupon"><option value="">Any</option>{options.coupons.map((c) => <option key={c}>{c}</option>)}</select>
-                {(status.length > 0 || payment.length > 0 || coupon) && <button type="button" className="btn small" onClick={() => { setStatus([]); setPayment([]); setCoupon('') }}>Clear filters</button>}
+                <select className={`order-filter-chip ${coupon ? 'active' : ''}`} value={coupon} onChange={(e) => setCoupon(e.target.value)} aria-label="Coupon" title={coupon ? `Coupon: ${coupon}` : 'Filter by coupon'}>
+                  <option value="">Coupon</option>{options.coupons.map((c) => <option key={c} value={c}>Coupon: {c}</option>)}
+                </select>
+              </div>
+              <div className="chip-row orders-column-chips" aria-label="Filter by column">
+                {COLUMN_FILTERS.map(([key, label]) => <select key={key} className={`order-filter-chip ${columnFilters[key] ? 'active' : ''}`} aria-label={label}
+                  title={columnFilters[key] ? `${label}: ${columnFilters[key]}` : `Filter by ${label}`} value={columnFilters[key] ?? ''} onChange={(e) => {
+                    const next = { ...columnFilters, [key]: e.target.value }
+                    if (!e.target.value) delete next[key]
+                    setColumnFilters(next)
+                  }}>
+                  <option value="">{label}</option>
+                  {key === 'delivered' ? <><option value="yes">Delivery: delivered</option><option value="no">Delivery: not delivered</option></> :
+                    (options.columns?.[key] || []).map((value) => <option key={value} value={value}>{label}: {value}</option>)}
+                </select>)}
+                <details className="orders-range-details">
+                  <summary className={`order-filter-chip ${RANGE_FILTERS.some(([key]) => columnFilters[key] !== undefined && columnFilters[key] !== '') ? 'active' : ''}`}>
+                    Value ranges{RANGE_FILTERS.some(([key]) => columnFilters[key] !== undefined && columnFilters[key] !== '') ? ' •' : ''}
+                  </summary>
+                  <div className="orders-range-panel">
+                    {RANGE_FILTERS.map(([key, label]) => <label key={key}>
+                      <span>{label}</span>
+                      <input className="field" type="number" value={columnFilters[key] ?? ''} onChange={(e) => {
+                        const next = { ...columnFilters, [key]: e.target.value }
+                        if (!e.target.value) delete next[key]
+                        setColumnFilters(next)
+                      }} />
+                    </label>)}
+                  </div>
+                </details>
+                {(status.length || payment.length || coupon || Object.values(columnFilters).some(Boolean)) ? <button type="button" className="btn small" onClick={() => { setStatus([]); setPayment([]); setCoupon(''); setColumnFilters({}) }}>Clear all</button> : null}
               </div>
             </Card>
             <Card title={`${num(total)} orders`} sub={`${inr(summary.gmv)} order value · ${inr(summary.aov)} average · click an order for everything about it · click a column title to sort`}
-              right={<ExportBtn name="orders" rows={rows} fields={[['Order id', 'order_id'], ['Placed', 'ts'], ['Customer', 'customer_name'], ['Phone', 'phone10'], ['Email', 'email'], ['City', 'city'], ['Pincode', 'pincode'], ['Items', 'items'], ['Order value', 'total'], ['Products total', 'products_total'], ['Coupon', 'coupon_code'], ['Coupon discount', 'coupon_discount'], ['Delivery fee', 'delivery_fee'], ['Payment', 'payment_method'], ['Payment status', 'payment_status'], ['Status', 'status'], ['Failure reason', 'payment_failed_reason'], ['Customer order #', 'nth_order'], ['Channel', 'channel'], ['Campaign', 'campaign']]} />}>
+              right={<ExportBtn name="orders" rows={rows} fields={[['Order id', 'order_id'], ['Placed', 'ts'], ['Customer', 'customer_name'], ['Phone', 'phone10'], ['Email', 'email'], ['City', 'city'], ['Pincode', 'pincode'], ['Items', 'items'], ['Order value', 'total'], ['Products total', 'products_total'], ['Coupon', 'coupon_code'], ['Coupon discount', 'coupon_discount'], ['Delivery fee', 'delivery_fee'], ['Payment', 'payment_method'], ['Payment status', 'payment_status'], ['Status', 'status'], ['Failure reason', 'payment_failed_reason'], ['Customer order #', 'nth_order'], ['Channel', 'channel'], ['Campaign', 'campaign_name'], ['Ad set', 'adset_name'], ['Ad', 'ad_name']]} />}>
               <Table scroll sort={sort} onSort={(k) => setSort(nextSort(sort, k, TEXT_SORTS))} onRow={(r) => f.go('order', { key: r.order_id })}
                 rowClass={(r) => (r.is_excluded || !r.is_valid ? 'excluded' : '')} empty="No orders match these filters." rows={rows} cols={[
                   { label: 'Order', cls: 'mono nw', render: (r) => r.order_id.slice(0, 8) },
@@ -86,6 +127,9 @@ function OrdersTable() {
                     {r.has_session && <button type="button" className="btn small" onClick={(e) => { e.stopPropagation(); f.go('session', { key: r.session_id }) }}>Session →</button>}
                   </span> : <span className="muted">–</span>) },
                   { label: 'City', cls: 'nw', sortBy: 'city', render: (r) => r.city || '–' },
+                  { label: 'Campaign', cls: 'nw', render: (r) => r.campaign_name || '–' },
+                  { label: 'Ad set', cls: 'nw', render: (r) => r.adset_name || '–' },
+                  { label: 'Ad', cls: 'nw', render: (r) => r.ad_name || '–' },
                   { label: 'Items', sortBy: 'items_count', render: (r) => <span className="trunc" style={{ display: 'block', maxWidth: 190 }} title={r.items}>{r.items_count} · {r.items || '–'}</span> },
                   { label: 'Order value', num: true, sortBy: 'total', render: (r) => <b>{inr(r.total)}</b> },
                   { label: 'Coupon', cls: 'nw', sortBy: 'coupon_code', render: (r) => (r.coupon_code ? <span title={r.coupon_discount ? `${inr(r.coupon_discount)} off` : ''}>{r.coupon_code.split(',')[0]}</span> : <span className="muted">–</span>) },
@@ -99,7 +143,7 @@ function OrdersTable() {
                   { label: 'Delivery fee', hidden: true, num: true, render: (r) => (r.delivery_fee ? inr(r.delivery_fee) : '–') },
                   { label: 'Wallet used', hidden: true, num: true, render: (r) => (r.wallet_amount_used ? inr(r.wallet_amount_used) : '–') },
                   { label: 'Credited to', hidden: true, cls: 'nw', render: (r) => r.credit_channel || r.channel || '–' },
-                  { label: 'Campaign', hidden: true, render: (r) => <span className="trunc" style={{ display: 'block', maxWidth: 190 }} title={r.campaign}>{r.campaign && r.campaign !== '(not set)' ? r.campaign : '–'}</span> },
+                  { label: 'Campaign tag', hidden: true, render: (r) => <span className="trunc" style={{ display: 'block', maxWidth: 190 }} title={r.campaign}>{r.campaign && r.campaign !== '(not set)' ? r.campaign : '–'}</span> },
                   { label: 'Device', hidden: true, cls: 'nw', render: (r) => r.device || '–' },
                   { label: 'Rider', hidden: true, cls: 'nw', render: (r) => r.rider_name || '–' },
                   { label: 'Delivered', hidden: true, cls: 'nw', render: (r) => (r.delivered_at ? dt(r.delivered_at) : '–') },

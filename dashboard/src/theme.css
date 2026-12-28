@@ -48,6 +48,17 @@ button, input, select, textarea { font-family: inherit; }
 .btn.primary:hover { filter: brightness(1.06); }
 .chip.on { background: var(--accent-soft); color: var(--accent); border-color: transparent; font-weight: 500; }
 .field { border-radius: 8px; background: var(--surface-1); }
+.orders-column-chips { margin-top: 8px; }
+.order-filter-chip { appearance: auto; min-height: 30px; max-width: 205px; border: 1px solid var(--border); border-radius: 999px; padding: 4px 10px; background: var(--surface-1); color: var(--text-secondary); font: inherit; font-size: 12px; line-height: 1.3; cursor: pointer; }
+.order-filter-chip:hover { border-color: var(--text-muted); }
+.order-filter-chip.active { background: var(--accent-soft); color: var(--accent); border-color: transparent; font-weight: 500; }
+.orders-range-details { position: relative; }
+.orders-range-details > summary { display: inline-flex; align-items: center; list-style: none; }
+.orders-range-details > summary::-webkit-details-marker { display: none; }
+.orders-range-details > summary::after { content: '⌄'; margin-left: 6px; }
+.orders-range-panel { position: absolute; z-index: 20; top: calc(100% + 6px); right: 0; display: grid; grid-template-columns: repeat(2, minmax(140px, 1fr)); gap: 9px 12px; width: min(410px, calc(100vw - 40px)); padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-1); box-shadow: var(--shadow); }
+.orders-range-panel label { display: grid; gap: 3px; min-width: 0; color: var(--text-secondary); font-size: 11px; }
+.orders-range-panel .field { width: 100%; min-width: 0; padding: 5px 8px; font-size: 12px; }
 
 /* ---------- tables ---------- */
 th { font-weight: 500; font-size: 12px; color: var(--text-secondary); background: var(--surface-1); border-bottom: 1px solid var(--border); padding: 9px 12px; }

@@ -3,6 +3,7 @@ from datetime import date, timedelta
 from fastapi import HTTPException
 
 from .core import _csv, _in, app, one, prev_range, q, ratio
+from .meta import CAMPAIGN_NAMES_SQL
 
 
 def _order_filter(d_from, d_to, include_excluded, a="c", dated=True):
@@ -70,7 +71,11 @@ ORDER_SCOPES = {"sales": "o.is_valid", "all": "NOT o.is_test", "unpaid": "(NOT o
 ORDER_ITEMS = "(SELECT string_agg(l.product_name || CASE WHEN l.qty > 1 THEN ' x' || l.qty ELSE '' END, ' | ' ORDER BY l.product_name) FROM order_lines l WHERE l.order_id = o.order_id)"
 
 
-def _orders_where(d_from, d_to, include_excluded, scope="sales", status=None, payment=None, coupon=None, search=None, state=None, city=None, pincode=None):
+def _orders_where(d_from, d_to, include_excluded, scope="sales", status=None, payment=None, coupon=None, search=None, state=None, city=None, pincode=None,
+                  order_id=None, customer=None, email=None, channel=None, campaign=None, adset=None, ad=None, items=None, device=None, rider=None,
+                  payment_status=None, failure_reason=None, credit_channel=None, campaign_tag=None, phone=None, min_total=None, max_total=None, min_products_total=None,
+                  max_products_total=None, min_coupon_discount=None, max_coupon_discount=None, min_delivery_fee=None, max_delivery_fee=None,
+                  min_wallet_used=None, max_wallet_used=None, delivered=None, nth_order=None):
     w = ["o.date_ist BETWEEN ? AND ?", ORDER_SCOPES.get(scope, ORDER_SCOPES["sales"])]
     a = [d_from or "2000-01-01", d_to or "2999-12-31"]
     if scope != "internal" and not include_excluded:
@@ -91,6 +96,33 @@ def _orders_where(d_from, d_to, include_excluded, scope="sales", status=None, pa
     if coupon:
         w.append("coalesce(split_part(o.coupon_code, ',', 1), '(no coupon)') = ?")
         a.append(coupon)
+    text_columns = (("o.order_id", order_id), ("o.customer_name", customer), ("o.email_l", email), ("o.channel", channel), ("o.device", device),
+                    ("o.rider_name", rider), ("o.payment_status", payment_status), ("o.payment_failed_reason", failure_reason),
+                    ("o.credit_channel", credit_channel), ("o.campaign", campaign_tag), ("o.phone10", phone))
+    for col, value in text_columns:
+        if value:
+            w.append(f"lower(coalesce({col}, '')) = ?")
+            a.append(value.lower())
+    for col, value, op in (("o.total", min_total, ">="), ("o.total", max_total, "<="), ("o.products_total", min_products_total, ">="),
+                           ("o.products_total", max_products_total, "<="), ("o.coupon_discount", min_coupon_discount, ">="), ("o.coupon_discount", max_coupon_discount, "<="),
+                           ("o.delivery_fee", min_delivery_fee, ">="), ("o.delivery_fee", max_delivery_fee, "<="), ("o.wallet_amount_used", min_wallet_used, ">="), ("o.wallet_amount_used", max_wallet_used, "<=")):
+        if value is not None:
+            w.append(f"{col} {op} ?")
+            a.append(value)
+    if delivered == "yes":
+        w.append("o.delivered_at IS NOT NULL")
+    elif delivered == "no":
+        w.append("o.delivered_at IS NULL")
+    if nth_order is not None:
+        w.append("o.nth_order = ?")
+        a.append(nth_order)
+    for col, value in (("campaign_name", campaign), ("adset_name", adset), ("ad_name", ad)):
+        if value:
+            w.append(f"lower(coalesce({col}, '')) = ?")
+            a.append(value.lower())
+    if items:
+        w.append("EXISTS (SELECT 1 FROM order_lines ol WHERE ol.order_id = o.order_id AND lower(ol.product_name) = ?)")
+        a.append(items.lower())
     if search:
         like = f"%{search.lower()}%"
         w.append("""(lower(o.order_id) LIKE ? OR coalesce(o.phone10, '') LIKE ? OR lower(coalesce(o.customer_name, '')) LIKE ? OR lower(coalesce(o.email_l, '')) LIKE ?
@@ -102,24 +134,63 @@ def _orders_where(d_from, d_to, include_excluded, scope="sales", status=None, pa
 @app.get("/api/orders")
 def orders_list(date_from: str | None = None, date_to: str | None = None, include_excluded: bool = False, scope: str = "sales", status: str | None = None,
                 payment: str | None = None, coupon: str | None = None, search: str | None = None, sort: str = "ts", direction: str = "desc", limit: int = 50, offset: int = 0,
-                state: str | None = None, city: str | None = None, pincode: str | None = None):
+                state: str | None = None, city: str | None = None, pincode: str | None = None,
+                order_id: str | None = None, customer: str | None = None, email: str | None = None, channel: str | None = None,
+                campaign: str | None = None, adset: str | None = None, ad: str | None = None, items: str | None = None,
+                device: str | None = None, rider: str | None = None, payment_status: str | None = None, failure_reason: str | None = None,
+                min_total: float | None = None, max_total: float | None = None, min_products_total: float | None = None,
+                max_products_total: float | None = None, min_coupon_discount: float | None = None, max_coupon_discount: float | None = None,
+                min_delivery_fee: float | None = None, max_delivery_fee: float | None = None, min_wallet_used: float | None = None,
+                max_wallet_used: float | None = None, delivered: str | None = None, credit_channel: str | None = None,
+                campaign_tag: str | None = None, phone: str | None = None, nth_order: int | None = None):
     """scope: sales (valid orders) | all (every real order incl. unpaid) | unpaid (cancelled / payment pending) | internal (test, staff, manually excluded)."""
-    w, a = _orders_where(date_from, date_to, include_excluded, scope, status, payment, coupon, search, state, city, pincode)
+    w, a = _orders_where(date_from, date_to, include_excluded, scope, status, payment, coupon, search, state, city, pincode,
+                         order_id, customer, email, channel, campaign, adset, ad, items, device, rider, payment_status, failure_reason,
+                         credit_channel, campaign_tag, phone, min_total, max_total, min_products_total, max_products_total, min_coupon_discount, max_coupon_discount,
+                         min_delivery_fee, max_delivery_fee, min_wallet_used, max_wallet_used, delivered, nth_order)
     order = ORDER_SORTS.get(sort, "o.ts")
     d = "ASC" if direction.lower() == "asc" else "DESC"
-    summ = one(f"SELECT count(*) AS orders, coalesce(sum(o.total), 0) AS gmv, coalesce(avg(o.total), 0) AS aov FROM orders_clean o WHERE {w}", a)
+    joins = f" LEFT JOIN session_attrib sa ON sa.session_id = o.credit_session_id LEFT JOIN meta_ad_dim ae ON ae.ad_id = sa.ad_id LEFT JOIN meta_adset_dim asd ON asd.adset_id = sa.adset_id LEFT JOIN session_meta sm ON sm.session_id = o.credit_session_id LEFT JOIN ({CAMPAIGN_NAMES_SQL}) cn ON cn.id = coalesce(sm.meta_campaign_id, nullif(o.campaign, '(not set)'))"
+    w = w.replace("campaign_name", "coalesce(cn.name, try(url_decode(replace(nullif(o.campaign, '(not set)'), '+', ' '))))").replace("adset_name", "coalesce(asd.name, CASE WHEN o.channel = 'Paid Meta' THEN sa.adset_id END)").replace("ad_name", "coalesce(ae.name, try(url_decode(replace(sa.ad_id, '+', ' '))))")
+    summ = one(f"SELECT count(*) AS orders, coalesce(sum(o.total), 0) AS gmv, coalesce(avg(o.total), 0) AS aov FROM orders_clean o{joins} WHERE {w}", a)
     rows = q(f"""SELECT o.order_id, o.ts, o.customer_name, o.phone10, o.email_l AS email, o.city, o.state, o.pincode, o.items_count, {ORDER_ITEMS} AS items,
         o.total, o.products_total, o.coupon_code, o.coupon_discount, o.delivery_fee, o.wallet_amount_used, o.payment_method, o.payment_status, o.status,
         o.payment_failed_reason, o.nth_order, o.session_id, o.channel, o.campaign, o.device, o.rider_name, o.delivered_at, o.user_id,
+        coalesce(cn.name, try(url_decode(replace(nullif(o.campaign, '(not set)'), '+', ' '))) ) AS campaign_name,
+        coalesce(asd.name, CASE WHEN o.channel = 'Paid Meta' THEN sa.adset_id END) AS adset_name,
+        coalesce(ae.name, try(url_decode(replace(sa.ad_id, '+', ' ')))) AS ad_name,
         o.is_valid, o.is_test, o.is_staff_order, o.is_excluded, o.payment_state, o.credit_channel,
         -- what the Profile and Session buttons open: the account's profile, else the person of the order's visit; empty when we have neither
         coalesce((SELECT min(u.person_key) FROM users_360 u WHERE u.user_id = o.user_id),
                  (SELECT min(u.person_key) FROM sessions s JOIN users_360 u ON u.person_key = coalesce(s.user_id, s.visitor_key) WHERE s.session_id = o.session_id)) AS person_key,
         EXISTS (SELECT 1 FROM sessions s WHERE s.session_id = o.session_id) AS has_session
-        FROM orders_clean o WHERE {w} ORDER BY {order} {d} NULLS LAST, o.ts DESC, o.order_id LIMIT ? OFFSET ?""", [*a, max(1, min(int(limit), 5000)), max(0, offset)])
+        FROM orders_clean o{joins}
+        WHERE {w} ORDER BY {order} {d} NULLS LAST, o.ts DESC, o.order_id LIMIT ? OFFSET ?""", [*a, max(1, min(int(limit), 5000)), max(0, offset)])
     opts = {"statuses": [r["status"] for r in q("SELECT status, count(*) n FROM orders_clean WHERE NOT is_test GROUP BY 1 ORDER BY 2 DESC")],
             "payment_methods": [r["m"] for r in q("SELECT coalesce(payment_method, '(not recorded)') AS m, count(*) n FROM orders_clean WHERE NOT is_test GROUP BY 1 ORDER BY 2 DESC")],
             "coupons": [r["c"] for r in q("SELECT coalesce(split_part(coupon_code, ',', 1), '(no coupon)') AS c, count(*) n FROM orders_clean WHERE NOT is_test GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 30")]}
+    # Dropdowns reflect the selected date range and order scope, independent of other active filters.
+    ow, oa = _orders_where(date_from, date_to, include_excluded, scope)
+    opts["statuses"] = [r["v"] for r in q(f"SELECT o.status AS v, count(*) n FROM orders_clean o WHERE {ow} AND o.status IS NOT NULL GROUP BY 1 ORDER BY 2 DESC, 1", oa)]
+    opts["payment_methods"] = [r["v"] for r in q(f"SELECT coalesce(o.payment_method, '(not recorded)') AS v, count(*) n FROM orders_clean o WHERE {ow} GROUP BY 1 ORDER BY 2 DESC, 1", oa)]
+    opts["coupons"] = [r["v"] for r in q(f"SELECT coalesce(split_part(o.coupon_code, ',', 1), '(no coupon)') AS v, count(*) n FROM orders_clean o WHERE {ow} GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 300", oa)]
+    option_columns = {"order_id": "b.order_id", "customer": "b.customer_name", "phone": "b.phone10", "email": "b.email_l", "city": "b.city", "state": "b.state",
+                      "pincode": "b.pincode", "channel": "b.channel", "credit_channel": "b.credit_channel", "campaign": "b.campaign_name", "adset": "b.adset_name",
+                      "ad": "b.ad_name", "campaign_tag": "b.campaign", "device": "b.device", "rider": "b.rider_name", "payment_status": "b.payment_status",
+                      "failure_reason": "b.payment_failed_reason", "nth_order": "b.nth_order"}
+    value_parts = [f"SELECT '{key}' AS k, CAST({expr} AS VARCHAR) AS v FROM b" for key, expr in option_columns.items()]
+    value_parts.append("SELECT 'items' AS k, l.product_name AS v FROM order_lines l JOIN b ON b.order_id = l.order_id")
+    option_rows = q(f"""WITH b AS (SELECT o.*, coalesce(cn.name, try(url_decode(replace(nullif(o.campaign, '(not set)'), '+', ' ')))) AS campaign_name,
+        coalesce(asd.name, CASE WHEN o.channel = 'Paid Meta' THEN sa.adset_id END) AS adset_name,
+        coalesce(ae.name, try(url_decode(replace(sa.ad_id, '+', ' ')))) AS ad_name FROM orders_clean o{joins} WHERE {ow}),
+      vals AS ({' UNION ALL '.join(value_parts)}), counted AS (
+        SELECT k, v, count(*) AS n FROM vals WHERE v IS NOT NULL AND trim(v) <> '' GROUP BY 1, 2),
+      ranked AS (SELECT k, v, row_number() OVER (PARTITION BY k ORDER BY n DESC, v) AS rn FROM counted)
+      SELECT k, v FROM ranked WHERE rn <= 300 ORDER BY k, rn""", oa)
+    column_options = {key: [] for key in (*option_columns.keys(), "items")}
+    for row in option_rows:
+        column_options[row["k"]].append(row["v"])
+    opts["columns"] = column_options
     return {"total": summ["orders"], "summary": summ, "rows": rows, "options": opts}
 
 
