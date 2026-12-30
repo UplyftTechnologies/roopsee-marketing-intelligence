@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { api, inr, num, pct, useApi, useFilters, usePersisted } from '../api'  // places come from the delivery address of each order, never from the IP
 import { Card, Chips, Kpi, Loading, Table } from '../ui'
 
 const COLORS = { visits: '#3b82f6', checkouts: '#f59e0b', orders: '#16a34a' }
+const ORDER_KINDS = ['visits', 'checkouts', 'orders']  // drawn biggest first, so the smaller circles stay visible on top
+const FILL = { visits: 0.22, checkouts: 0.5, orders: 0.85, count: 0.4, no_results: 0.85 }
 const LAYER_LABEL = { visits: 'Visits', checkouts: 'Checkouts started', orders: 'Orders' }
 const SHADES = [['orders', 'Orders'], ['revenue', 'Revenue']]
 const INDIA = [[6.5, 68], [37.2, 97.5]]
@@ -30,7 +32,7 @@ const tip = (a) => `<b>${esc(a.name)}</b><br>Orders: <b>${num(a.orders)}</b><br>
   + (a.visits || a.checkouts ? `<br>Visits with this address: ${num(a.visits)} · checkouts started: ${num(a.checkouts)}` : '')
 
 /** The map: state outlines shaded by one measure, with visits, checkouts and orders drawn as circles on top of each other (biggest at the bottom). */
-function GeoMap({ areas, states, layers, shade, level, focus, onOpen }) {
+function GeoMap({ areas, states, layers, shade, level, focus, onOpen, kinds = ORDER_KINDS, colors = COLORS, countKey = 'orders', tipFn = tip, label = 'Map of orders by delivery address' }) {
   const el = useRef(null)
   const map = useRef(null)
   const bubbles = useRef(null)
@@ -77,20 +79,20 @@ function GeoMap({ areas, states, layers, shade, level, focus, onOpen }) {
       onEachFeature: (f, layer) => {
         const a = byState.get(f.properties.name)
         if (level === 'state' && a) {
-          layer.bindTooltip(tip(a), { sticky: true })
+          layer.bindTooltip(tipFn(a), { sticky: true })
           layer.on('click', () => open.current(a))
         } else layer.bindTooltip(esc(f.properties.name), { sticky: true })
       },
     }).addTo(m)
     outlines.current.bringToBack()
-  }, [states, areas, shade, level])
+  }, [states, areas, shade, level, tipFn])
 
   // state names, written on the map itself
   useEffect(() => {
     const m = map.current
     if (!m || !states) return undefined
     const names = L.layerGroup().addTo(m)
-    const ordersIn = new Map(level === 'state' ? areas.map((a) => [a.name, a.orders]) : [])
+    const ordersIn = new Map(level === 'state' ? areas.map((a) => [a.name, a[countKey]]) : [])
     const draw = () => {
       names.clearLayers()
       const zoomedIn = m.getZoom() >= 6
@@ -104,7 +106,7 @@ function GeoMap({ areas, states, layers, shade, level, focus, onOpen }) {
     draw()
     m.on('zoomend', draw)
     return () => { m.off('zoomend', draw); names.remove() }
-  }, [states, areas, level])
+  }, [states, areas, level, countKey])
 
   // City names: show the most meaningful labels in the current viewport without
   // covering the map in text. More labels appear as the user zooms in.
@@ -120,7 +122,7 @@ function GeoMap({ areas, states, layers, shade, level, focus, onOpen }) {
       const used = new Set()
       const candidates = [...areas]
         .filter((a) => Number.isFinite(a.lat) && Number.isFinite(a.lon) && m.getBounds().contains([a.lat, a.lon]))
-        .sort((a, b) => b.orders - a.orders || b.visits - a.visits)
+        .sort((a, b) => b[countKey] - a[countKey] || b.visits - a.visits)
       for (const a of candidates) {
         if (names.getLayers().length >= limit) break
         // Keep a little space between labels. Circle bubbles remain clickable below them.
@@ -131,14 +133,14 @@ function GeoMap({ areas, states, layers, shade, level, focus, onOpen }) {
         L.marker([a.lat, a.lon], {
           interactive: false,
           keyboard: false,
-          icon: L.divIcon({ className: 'map-city', html: `<span>${esc(cityName(a.name))}${a.orders ? ` <b>${num(a.orders)}</b>` : ''}</span>`, iconSize: [0, 0] }),
+          icon: L.divIcon({ className: 'map-city', html: `<span>${esc(cityName(a.name))}${a[countKey] ? ` <b>${num(a[countKey])}</b>` : ''}</span>`, iconSize: [0, 0] }),
         }).addTo(names)
       }
     }
     draw()
     m.on('moveend zoomend', draw)
     return () => { m.off('moveend zoomend', draw); names.remove() }
-  }, [areas, level])
+  }, [areas, level, countKey])
 
   // circles: visits (blue, biggest) under checkouts (amber) under orders (green)
   useEffect(() => {
@@ -150,18 +152,18 @@ function GeoMap({ areas, states, layers, shade, level, focus, onOpen }) {
     const R = level === 'state' ? 44 : level === 'city' ? 34 : 22
     const rad = (v) => (v > 0 ? Math.max(3, R * Math.sqrt(v / maxV)) : 0)
     for (const a of areas) {
-      for (const k of ['visits', 'checkouts', 'orders']) {
+      for (const k of kinds) {
         if (!layers.includes(k)) continue
         const r = rad(a[k])
         if (!r) continue
-        const c = L.circleMarker([a.lat, a.lon], { radius: r, color: COLORS[k], weight: k === 'visits' ? 1 : 1.5, fillColor: COLORS[k], fillOpacity: k === 'visits' ? 0.22 : k === 'checkouts' ? 0.5 : 0.85 })
-        c.bindTooltip(tip(a), { sticky: true })
+        const c = L.circleMarker([a.lat, a.lon], { radius: r, color: colors[k], weight: k === kinds[0] ? 1 : 1.5, fillColor: colors[k], fillOpacity: FILL[k] })
+        c.bindTooltip(tipFn(a), { sticky: true })
         c.on('click', () => open.current(a))
         c.addTo(g)
         if (!byKey.current.has(a.key)) byKey.current.set(a.key, c)
       }
     }
-  }, [areas, layers, level])
+  }, [areas, layers, level, kinds, colors, tipFn])
 
   // "show on map" from the table
   useEffect(() => {
@@ -172,18 +174,16 @@ function GeoMap({ areas, states, layers, shade, level, focus, onOpen }) {
     byKey.current.get(a.key)?.openTooltip()
   }, [focus]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  return <div ref={el} className="map-box" role="img" aria-label="Map of orders by delivery address" />
+  return <div ref={el} className="map-box" role="img" aria-label={label} />
 }
 
-export default function MapPage() {
+function OrdersMap({ states }) {
   const f = useFilters()
   const [level, setLevel] = usePersisted('map.level', 'state')
   const [layers, setLayers] = usePersisted('map.circles', ['orders'])
   const [shade, setShade] = usePersisted('map.shadeBy', 'orders')
   const [cityState, setCityState] = usePersisted('map.cityState', '')
-  const [states, setStates] = useState(null)
   const [focus, setFocus] = useState(null)
-  useEffect(() => { api('/geo/states').then(setStates).catch(() => setStates(null)) }, [])
   const s = useApi('/geo/areas', { level, basis: 'delivery' })
   const toggle = (k) => setLayers((l) => (l.includes(k) ? l.filter((x) => x !== k) : [...l, k]))
   const open = (a) => {  // the orders delivered to this area
@@ -269,6 +269,150 @@ export default function MapPage() {
           </Card>
         )}
       </Loading>
+    </>
+  )
+}
+
+// ---------------------------------------------------------------- product views and searches, by where the visitor was browsing from
+
+const PRODUCT_MODES = {
+  views: { noun: 'product view', nouns: 'product views', thing: 'product', things: 'products', color: '#7c3aed', all: 'All products' },
+  searches: { noun: 'search', nouns: 'searches', thing: 'search term', things: 'search terms', color: '#0891b2', all: 'All search terms' },
+}
+const VIEW_KINDS = ['count']
+const SEARCH_KINDS = ['count', 'no_results']
+const KINDS_ONLY_COUNT = ['count']
+const viewColors = { count: PRODUCT_MODES.views.color }
+const searchColors = { count: PRODUCT_MODES.searches.color, no_results: '#dc2626' }
+const searchNoResultColors = { count: '#dc2626' }
+const LEVEL_NAME = { state: 'state', city: 'city', pincode: 'pincode' }
+
+function ProductMap({ states, mode }) {
+  const m = PRODUCT_MODES[mode]
+  const [level, setLevel] = usePersisted('map.level', 'state')
+  const [item, setItem] = usePersisted(`map.${mode}.item`, '')
+  const [draft, setDraft] = useState(item)
+  const [scope, setScope] = usePersisted('map.searches.scope', 'all')
+  const [picked, setPicked] = useState(null)
+  const [focus, setFocus] = useState(null)
+  useEffect(() => { setDraft(item) }, [item])
+  useEffect(() => { setPicked(null) }, [mode, level, item, scope])
+  const onlyMissed = mode === 'searches' && scope === 'no_results'
+  const s = useApi('/geo/products', { kind: mode, level, item: item || undefined, no_results: onlyMissed || undefined })
+
+  const apply = (value, items) => {
+    const v = value.trim()
+    if (!v) setItem('')
+    else if (items.some((i) => i.name.toLowerCase() === v.toLowerCase())) setItem(items.find((i) => i.name.toLowerCase() === v.toLowerCase()).name)
+  }
+  const kinds = mode === 'views' ? VIEW_KINDS : onlyMissed ? KINDS_ONLY_COUNT : SEARCH_KINDS
+  const colors = mode === 'views' ? viewColors : onlyMissed ? searchNoResultColors : searchColors
+  const layers = kinds
+  const what = onlyMissed ? 'searches with no results' : m.nouns
+  const tipFn = useMemo(() => (a) => `<b>${esc(a.name)}</b><br>${esc(what[0].toUpperCase() + what.slice(1))}: <b>${num(a.count)}</b><br>Visits: <b>${num(a.visits)}</b>`
+    + (mode === 'searches' && !onlyMissed ? `<br>With no results: <b>${num(a.no_results)}</b>` : '')
+    + (a.top.length ? `<br><br>${a.top.slice(0, 3).map((t) => `${esc(t.name)} · ${num(t.count)}`).join('<br>')}` : ''), [mode, onlyMissed, what])
+
+  return (
+    <Card title={mode === 'views' ? 'Where products are viewed' : 'Where people search'}
+      sub={`${what} by where the visitor was browsing from${level === 'pincode' ? ' (the delivery pincode they typed)' : ' (IP location, approximate)'} · click an area for its top ${m.things}`}
+      right={<span className="chip-row"><Chips value={level} onChange={setLevel} options={[{ value: 'state', label: 'State' }, { value: 'city', label: 'City' }, { value: 'pincode', label: 'Pincode entered' }]} /></span>}>
+      <Loading state={s}>
+        {(d) => {
+          const total = d.totals.count
+          const placed = total - d.unplaced.count
+          const selected = picked && d.areas.find((a) => a.key === picked)
+          const open = (a) => setPicked(a.key)
+          return (
+            <>
+              <div className="chip-row" style={{ marginBottom: 10, flexWrap: 'wrap', gap: 12 }}>
+                <label className="muted" style={{ fontSize: 12 }}>{m.thing[0].toUpperCase() + m.thing.slice(1)}{' '}
+                  <input className="field" list={`geo-${mode}-items`} value={draft} placeholder={m.all} aria-label={`Show one ${m.thing}`} style={{ width: 240 }}
+                    onChange={(e) => { setDraft(e.target.value); apply(e.target.value, d.items) }}
+                    onKeyDown={(e) => { if (e.key === 'Enter') setItem(draft.trim()) }} />
+                  <datalist id={`geo-${mode}-items`}>{d.items.map((i) => <option key={i.name} value={i.name}>{num(i.count)}</option>)}</datalist>
+                </label>
+                {item && <button type="button" className="btn small" onClick={() => setItem('')}>Show all</button>}
+                {mode === 'searches' && (
+                  <label className="muted" style={{ fontSize: 12 }}>Show{' '}
+                    <select className="field" value={scope} onChange={(e) => setScope(e.target.value)} aria-label="Which searches">
+                      <option value="all">All searches (red = found nothing)</option>
+                      <option value="no_results">Only searches that found nothing</option>
+                    </select>
+                  </label>
+                )}
+              </div>
+              <div className="kpis" style={{ marginBottom: 10 }}>
+                <Kpi label={onlyMissed ? 'Searches with no results' : m.nouns[0].toUpperCase() + m.nouns.slice(1)} value={num(total)} note={item ? `for “${item}”` : 'in this date range'} />
+                <Kpi label="Visits" value={num(d.totals.visits)} note={mode === 'views' ? 'that viewed a product' : 'that searched'} />
+                {mode === 'searches' && !onlyMissed && <Kpi label="Found nothing" value={num(d.totals.no_results)} note={pct(total ? d.totals.no_results / total : 0, 0) + ' of searches'} />}
+                <Kpi label={level === 'state' ? 'States' : level === 'city' ? 'Cities' : 'Pincodes'} value={num(d.area_count)} note="on the map" />
+              </div>
+              <GeoMap areas={d.areas} states={states} layers={layers} shade="count" level={d.level} focus={focus} onOpen={open}
+                kinds={kinds} colors={colors} countKey="count" tipFn={tipFn} label={`Map of ${what} by place`} />
+              <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>
+                {level === 'pincode'
+                  ? 'Only visits where the visitor typed a delivery pincode can be placed at pincode level, so this is a small part of all visits.'
+                  : 'Placed by the visitor’s IP location, which is approximate: mobile networks and VPNs can show another city.'}
+                {' '}Same visit rules as the other pages (hidden traffic and duplicate events left out).{mode === 'searches' ? ' Shop-filter dead ends are not counted, as on the Searches page.' : ''}
+                {' '}Only India is drawn.
+              </div>
+              {d.unplaced.count > 0 && (
+                <div className="banner" style={{ marginTop: 10 }}>
+                  <div><b>Not on the map:</b> {num(d.unplaced.count)} of {num(total)} {what} ({pct(total ? d.unplaced.count / total : 0, 0)}) have no usable {level === 'pincode' ? 'pincode' : 'location'}.
+                    {d.unplaced_rows.length > 0 && <span className="muted"> Most: {d.unplaced_rows.slice(0, 5).map((r) => `${r.name} (${num(r.count)})`).join(', ')}</span>}</div>
+                </div>
+              )}
+              {selected && (
+                <div style={{ marginTop: 12 }}>
+                  <Card title={selected.name} sub={`${num(selected.count)} ${what} from ${num(selected.visits)} visits · ${pct(placed ? selected.count / placed : 0, 1)} of ${what} placed on the map`}
+                    right={<button type="button" className="btn small" onClick={() => setPicked(null)}>Close</button>}>
+                    <Table id={`geo-${mode}-top`} rows={selected.top} empty={`No ${m.things} in this area.`} cols={[
+                      { label: m.thing[0].toUpperCase() + m.thing.slice(1), sortBy: 'name', render: (r) => <b>{r.name}</b> },
+                      { label: mode === 'views' ? 'Views' : 'Searches', num: true, sortBy: 'count', render: (r) => num(r.count) },
+                      { label: 'Share here', num: true, sortBy: 'count', render: (r) => pct(selected.count ? r.count / selected.count : 0, 0) },
+                      { label: '', render: (r) => <button type="button" className="btn small" onClick={() => setItem(r.name)}>Map only this</button> },
+                    ]} />
+                  </Card>
+                </div>
+              )}
+              <div style={{ marginTop: 12 }}>
+                <Card title={`By ${LEVEL_NAME[level]}`} sub={`click a row to see its top ${m.things} · “Show” flies to it on the map`}>
+                  <Table id={`geo-${mode}-${level}`} rows={d.areas} onRow={open} empty="Nothing in this range." cols={[
+                    { label: level === 'state' ? 'State' : level === 'city' ? 'City' : 'Pincode', sortBy: 'name', render: (r) => <b>{level === 'city' && r.state ? r.name.replace(/, [^,]+$/, '') : r.name}</b> },
+                    ...(level !== 'state' ? [{ label: 'State', sortBy: 'state', render: (r) => r.state || '–' }] : []),
+                    { label: mode === 'views' ? 'Views' : 'Searches', num: true, sortBy: 'count', render: (r) => <b>{num(r.count)}</b> },
+                    { label: 'Share', num: true, sortBy: 'count', render: (r) => pct(total ? r.count / total : 0, 1) },
+                    { label: 'Visits', num: true, sortBy: 'visits', render: (r) => num(r.visits) },
+                    ...(mode === 'searches' && !onlyMissed ? [
+                      { label: 'No results', num: true, sortBy: 'no_results', render: (r) => num(r.no_results) },
+                      { label: 'No-result rate', num: true, sortBy: (r) => (r.count ? r.no_results / r.count : 0), render: (r) => pct(r.count ? r.no_results / r.count : 0, 0) },
+                    ] : []),
+                    { label: `Top ${m.things}`, sortBy: (r) => r.top[0]?.name || '', render: (r) => <span className="muted">{r.top.slice(0, 3).map((t) => `${t.name} (${num(t.count)})`).join(' · ') || '–'}</span> },
+                    { label: '', render: (r) => <button type="button" className="btn small" onClick={(e) => { e.stopPropagation(); setFocus({ key: r.key, n: Date.now() }); window.scrollTo({ top: 0, behavior: 'smooth' }) }}>Show</button> },
+                  ]} />
+                </Card>
+              </div>
+            </>
+          )
+        }}
+      </Loading>
+    </Card>
+  )
+}
+
+const MAP_MODES = [{ value: 'orders', label: 'Orders' }, { value: 'views', label: 'Product views' }, { value: 'searches', label: 'Searches' }]
+
+export default function MapPage() {
+  const [mode, setMode] = usePersisted('map.mode', 'orders')
+  const [states, setStates] = useState(null)
+  useEffect(() => { api('/geo/states').then(setStates).catch(() => setStates(null)) }, [])
+  return (
+    <>
+      <div className="chip-row" style={{ marginBottom: 12 }}>
+        <Chips value={mode} onChange={setMode} options={MAP_MODES} />
+      </div>
+      {mode === 'orders' ? <OrdersMap states={states} /> : <ProductMap key={mode} states={states} mode={mode} />}
     </>
   )
 }

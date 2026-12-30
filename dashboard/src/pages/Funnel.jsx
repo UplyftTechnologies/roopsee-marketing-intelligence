@@ -13,6 +13,7 @@ export default function Funnel() {
   const f = useFilters()
   const [channel, setChannel] = usePersisted('funnel.channel', f.prefill?.channel || 'All', !!f.prefill?.channel)
   const s = useApi('/funnel', { channel: channel === 'All' ? undefined : channel })
+  const cart = useApi('/funnel/cart-value', { channel: channel === 'All' ? undefined : channel })
   return (
     <>
       <div role="group" aria-label="Funnel traffic channel"><Chips options={CHANNELS} value={channel} onChange={setChannel} /></div>
@@ -28,6 +29,23 @@ export default function Funnel() {
                 <Kpi label="Reached checkout" value={num(checkout.sessions)} note={`${pct(checkout.of_first, 1)} of sessions`} />
                 <Kpi label="Sessions that ordered" value={num(ordered.sessions)} note={`${pct(ordered.of_first, 2)} of sessions`} />
               </div>
+              <Card title="Add-to-cart value" sub="Price of the products added to cart, each product once per visit. Quantity and removals are not counted.">
+                <Loading state={cart}>
+                  {(c) => (
+                    <>
+                      <div className="kpis">
+                        <Kpi label="Added to cart" value={inr(c.value)} note={`${num(c.products)} products in ${num(c.visits)} sessions`} />
+                        <Kpi label="Ordered in the same visit" value={inr(c.ordered)} note={`${pct(c.value ? c.ordered / c.value : 0, 1)} of added value`} />
+                        <Kpi label="Not ordered in that visit" value={inr(c.not_ordered)} note={`${pct(c.value ? c.not_ordered / c.value : 0, 1)} of added value`} />
+                      </div>
+                      {(c.unidentified_visits > 0 || c.unpriced_products > 0) && (
+                        <div className="muted">Left out: {num(c.unidentified_visits)} add-to-cart sessions whose product could not be identified, and {num(c.unpriced_products)} products with no known price.</div>
+                      )}
+                    </>
+                  )}
+                </Loading>
+              </Card>
+
               <Card title="Purchase funnel" sub="share of sessions that reached each step (each step = a session that did the action)">
                 {d.stages.map((st, i) => (
                   <div className="fn-row" key={st.stage}>

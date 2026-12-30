@@ -17,7 +17,7 @@ from urllib.parse import unquote
 from fastapi import HTTPException
 
 from . import core, price_sites as P, prices
-from .core import app, q, ratio
+from .core import app, q, ratio, sess_where
 
 FRESH_HOURS = 48
 CART_MEMORY_DAYS = 7
@@ -361,6 +361,41 @@ def shopper_product(product_id: str, date_from: str | None = None, date_to: str 
             days.append(row)
             d += timedelta(days=1)
     return {"product": {k: p[k] for k in ("product_id", "name", "brand", "size", "image", "price")}, "totals": {**_count(xs), "orders": len(orders)}, "days": days, "visits": visits}
+
+
+# ---------------------------------------------------------------- add-to-cart value (Funnel & checkout)
+@app.get("/api/funnel/cart-value")
+def cart_value(date_from: str | None = None, date_to: str | None = None, include_excluded: bool = False, channel: str | None = None):
+    """The value of the products added to cart: each product once per visit (quantity and later removal are not counted), at the price on
+    the add-to-cart event, else our price recorded at the last refresh before it. Ordered = the same visit placed a valid order with that product."""
+    b = build(date_from, date_to, include_excluded)
+    w, a = sess_where(date_from, date_to, include_excluded)
+    if channel:
+        w += " AND s.channel = ?"; a.append(channel)
+    visits = q(f"SELECT s.session_id, s.f_cart FROM sessions s WHERE {w}", a) if b["prices"] else []
+    wanted = {r["session_id"] for r in visits}
+    bought = defaultdict(set)
+    for o in b["orders"].values():
+        if o["session"]:
+            bought[o["session"]] |= o["products"]
+    total = ordered = 0.0
+    priced, unpriced, identified = set(), 0, set()
+    n = 0
+    for x in b["facts"].values():
+        if not x["added"] or x["s"] not in wanted:
+            continue
+        identified.add(x["s"])
+        price = b["prices"].at(x["pid"], x["added"], x["price"])["price"]
+        if not price:
+            unpriced += 1
+            continue
+        n += 1
+        priced.add(x["s"])
+        total += price
+        if x["pid"] in bought.get(x["s"], ()):
+            ordered += price
+    return {"value": round(total), "ordered": round(ordered), "not_ordered": round(total - ordered), "products": n, "visits": len(priced),
+            "unpriced_products": unpriced, "unidentified_visits": sum(1 for r in visits if r["f_cart"] and r["session_id"] not in identified)}
 
 
 # ---------------------------------------------------------------- the price pop-up of a session event

@@ -49,7 +49,7 @@ const NAV = [
   ['campaigns', 'Campaigns', 'megaphone', 'Which ads and sources are working', Campaigns, 'Marketing'],
   ['meta', 'Meta Ads', 'trend', 'Where ads were shown, and spend joined to your orders', MetaAds, 'Marketing'],
   ['deeper', 'Ads & landing pages', 'image', 'What shoppers do after arriving from an ad', Deeper, 'Marketing'],
-  ['map', 'Map', 'map', 'Orders by delivery address', MapPage, 'Marketing'],
+  ['map', 'Map', 'map', 'Orders, product views and searches by place', MapPage, 'Marketing'],
   ['sessions', 'Sessions', 'list', 'Visits and their event timelines', Sessions, 'Customers'],
   ['users', 'Users', 'users', 'People and where they are in the journey', Users, 'Customers'],
   ['events', 'Events', 'pulse', 'Tracked events and their recorded fields', Events, 'Customers'],
