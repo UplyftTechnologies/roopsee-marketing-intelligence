@@ -27,6 +27,7 @@ import json
 import re
 import threading
 import time
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 
@@ -740,7 +741,7 @@ def _product_of(name: str, prods: list[dict], exact: dict) -> str | None:
 
 def _demand(d_from, d_to, include_excluded) -> dict:
     """Our own numbers per catalogue product in the dates: visits that viewed it (or added it straight from a list), visits that added it
-    to cart, orders, units and revenue. Events are tied to the product by name (see _product_of); orders by product id, else by name."""
+    to cart, visits that added it to a wishlist, orders, units and revenue. Events are tied to the product by name (see _product_of); orders by product id, else by name."""
     if not _have("events_clean"):
         return {}
     ex = "" if include_excluded else " AND NOT is_excluded"
@@ -769,6 +770,17 @@ def _demand(d_from, d_to, include_excluded) -> dict:
             x["views"].add(r["session_id"])
             if r["carted"]:
                 x["carts"].add(r["session_id"])
+    saved = defaultdict(set)  # product -> visits that put it on a wishlist (the heart, or "move to wishlist" from the cart)
+    for r in q(f"""SELECT product_name AS name, session_id, url_decode(regexp_extract(coalesce(path, ''), '/products/([^/?#]+)', 1)) AS slug FROM events_clean
+                   WHERE event_name IN ('added_to_wishlist', 'moved_cart_item_to_wishlist') AND ts_ist::DATE BETWEEN ? AND ?{ex}""", [lo, hi]):
+        name, slug = (r["name"] or "").strip(), r["slug"] or ""
+        if name and name.lower() != "product":
+            pid = _product_of(name, prods, exact)
+        else:  # no usable name: the product page it was tapped on
+            alt = slug.split("--", 1)[1].replace("-", "/").upper() if "--" in slug else None
+            pid = slug if slug in ids else alt if alt in ids else None
+        if pid:
+            saved[pid].add(r["session_id"])
     ol = q(f"""SELECT product_id, lower(product_name) AS k, sum(qty) AS units, count(DISTINCT order_id) AS orders, sum(line_total) AS revenue
                FROM order_lines WHERE is_valid AND date_ist BETWEEN ? AND ?{ex} GROUP BY 1, 2""", [lo, hi]) if _have("order_lines") else []
     out = {}
@@ -776,7 +788,7 @@ def _demand(d_from, d_to, include_excluded) -> dict:
         k = (p["name"] or "").lower()
         x = seen.get(p["product_id"], {"views": set(), "carts": set()})
         o = [r for r in ol if r["product_id"] == p["product_id"] or r["k"] == k]
-        out[p["product_id"]] = {"views": len(x["views"]), "carts": len(x["carts"]), "orders": sum(r["orders"] for r in o), "units": sum(r["units"] or 0 for r in o),
+        out[p["product_id"]] = {"views": len(x["views"]), "carts": len(x["carts"]), "wishlists": len(saved.get(p["product_id"], ())), "orders": sum(r["orders"] for r in o), "units": sum(r["units"] or 0 for r in o),
                                 "revenue": float(sum(r["revenue"] or 0 for r in o))}
     return out
 
@@ -846,7 +858,7 @@ def _rows(d_from=None, d_to=None, include_excluded=False, offers: str | None = N
                     "our_discount": round(1 - ours / mrp, 4) if ours and mrp else None, "sites": sites, "cheapest_site": cheapest,
                     "cheapest_price": priced.get(cheapest) if cheapest else None, "gap": gap, "position": _position(gap),
                     "saving_needed": round(ours - priced[cheapest], 2) if cheapest and gap and gap > 0 else 0, "lowest": lowest.get(p["product_id"]),
-                    **dem.get(p["product_id"], {"views": 0, "carts": 0, "orders": 0, "units": 0, "revenue": 0.0})})
+                    **dem.get(p["product_id"], {"views": 0, "carts": 0, "wishlists": 0, "orders": 0, "units": 0, "revenue": 0.0})})
     return out
 
 

@@ -305,6 +305,33 @@ class BrandsSizesAndRobots(unittest.TestCase):
         self.assertTrue(P.robots_allows([], "https://x.com/anything"))
 
 
+class Wishlists(unittest.TestCase):
+    """The Wishlist column: visits that saved the product, counted like Views and Add to cart."""
+
+    def setUp(self):
+        self.old = (core.CON, R.price_catalogue)
+        core.CON = duckdb.connect(":memory:")
+        core.CON.execute("CREATE TABLE events_clean (session_id VARCHAR, event_name VARCHAR, event_key VARCHAR, product_name VARCHAR, path VARCHAR, ts_ist TIMESTAMP, is_excluded BOOLEAN)")
+        R.price_catalogue = lambda: [{"product_id": "RS/1", "name": "Brand X Glow Serum", "brand": "Brand X", "size": "30ml"}]
+
+    def tearDown(self):
+        core.CON, R.price_catalogue = self.old
+
+    def add(self, visit, event, name="Brand X Glow Serum", path="/", day="2026-12-10", excluded=False):
+        core.CON.execute("INSERT INTO events_clean VALUES (?, ?, 'wishlist', ?, ?, ?, ?)", [visit, event, name, path, f"{day} 10:00:00", excluded])
+
+    def test_visits_that_saved_the_product(self):
+        self.add("a", "added_to_wishlist")
+        self.add("a", "moved_cart_item_to_wishlist")  # the same visit counts once
+        self.add("b", "moved_cart_item_to_wishlist")
+        self.add("c", "added_to_wishlist", name="Product", path="/products/glow--rs-1")  # placeholder name: the page says which
+        self.add("d", "removed_from_wishlist")
+        self.add("e", "added_to_wishlist", day="2026-11-01")
+        self.add("f", "added_to_wishlist", excluded=True)
+        self.assertEqual(R._demand("2026-12-01", "2026-12-31", False)["RS/1"]["wishlists"], 3)
+        self.assertEqual(R._demand("2026-12-01", "2026-12-31", True)["RS/1"]["wishlists"], 4)
+
+
 class RunAndScreen(unittest.TestCase):
     """The run's reading step, what each shop column says, and your decisions: an in-memory database, no network."""
     P1 = {"product_id": "P1", "name": "Brand X Glow Serum", "brand": "Brand X", "category": "Face", "type": "Serum", "size": "30ml", "mrp": 1200.0, "price": 1000.0, "link": None, "barcode": None, "image": None}
