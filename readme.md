@@ -147,6 +147,31 @@ Nothing is saved before **Save**, and **Undo last import** puts the values back.
 Brand Sourcing is read from the same sheet like the other two columns (a sheet may carry any of the three; a blank cell never wipes a saved value). A sheet with no Product UID but a Brand column and a
 Brand Sourcing column is keyed by brand: the value goes to every product of that brand. The **Sourcing columns** switch shows them in Stock, Purchases, Sales & write-offs, Unit movements and Product sheet, and in their Excel files. `tests/test_sourcing.py` checks it.
 
+## Ingredient Intelligence (Catalog & pricing → Ingredient Intelligence)
+
+Every ingredient and product in one place, built from the product sheet (the last **Refresh**) and the PDP catalog workbook.
+
+| Tab | What it shows |
+|---|---|
+| Explorer | each ingredient with its products, brands, views, carts and units sold; filter by role, category, brand, skin type, concern, or "products containing / without" |
+| Matrix | ingredient against category, type, brand, concern or skin type |
+| Product view | the chips the product page shows, with the same text a shopper reads on tapping them, and every ingredient |
+| Gaps & conflicts | missing lists or chips, hero ingredients absent from the full list, fragrance-free claims that list fragrance, likely duplicate names to merge |
+| Images & text | flagged pictures (broken, low resolution, blurry, odd shape, tiny product, over-compressed, duplicate) and search over the text read from them |
+
+Chips are imported from `roopsee/skinmeta/Roopsee_PDP_Catalog_Enriched checked.xlsx` when that folder is there; otherwise, or after the workbook changes, use
+**Import PDP workbook** on Product view. `mi/chips.py` copies the website's chip text rules; `tests/test_ingredients.py` compares the two.
+
+The picture checks run from the buttons on Images & text, or from a terminal (they can be stopped and run again; only new pictures are done):
+
+```bash
+.venv/bin/python -m mi.image_quality      # measure every product picture   (--limit N, --redo)
+.venv/bin/python -m mi.image_text         # read the text in every picture  (RapidOCR, on this computer)
+```
+
+Results are in `data/images.sqlite`, copies of the pictures in `data/product_images/`. The limits for "low quality" are at the top of `mi/image_quality.py`.
+Nothing is written to Supabase.
+
 ## Merchant Center (Catalog & pricing → Merchant Center)
 
 Traffic from Google (ads or free listings, compared with the period before), competitors, popular products, your prices against Google's benchmark, and product status. Read only. It needs a Google Cloud service account added to your Merchant Center account and `GMC_ACCOUNT_ID` in `.env`: see [docs/google-merchant.md](docs/google-merchant.md).

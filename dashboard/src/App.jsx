@@ -40,6 +40,7 @@ const Orders = lazy(() => import('./pages/Orders'))
 const OrderPage = lazy(() => import('./pages/OrderPage'))
 const MetaAds = lazy(() => import('./pages/MetaAds'))
 const Dictionary = lazy(() => import('./pages/Dictionary'))
+const Ingredients = lazy(() => import('./pages/Ingredients'))
 
 // [key, label, icon, one-line description (tooltip + page subtitle), component, group]
 const NAV = [
@@ -65,6 +66,7 @@ const NAV = [
   ['basket', 'Basket & AOV', 'basket', 'What people buy and how to raise order value', Basket, 'Orders and Funnels'],
   ['loyalty', 'Retention & LTV', 'loop', 'Who comes back and what they are worth', Loyalty, 'Orders and Funnels'],
   ['products', 'Products', 'tag', 'Roopsee catalog and offer prices', Products, 'Catalog & pricing'],
+  ['ingredients', 'Ingredient Intelligence', 'drop', 'Ingredients, product page chips and picture checks', Ingredients, 'Catalog & pricing'],
   ['prices', 'Price intelligence', 'trend', 'Compare Roopsee with Nykaa, Tira, Purplle and Myntra', Prices, 'Catalog & pricing'],
   ['procurement', 'Procurement', 'tag', 'Where to source each product for less', Procurement, 'Catalog & pricing'],
   ['inventory', 'Inventory', 'box', 'Stock on hand, batches with expiry, purchases and sales', Inventory, 'Catalog & pricing'],
@@ -278,12 +280,12 @@ export default function App() {
   const railActive = tab === 'person' ? 'users' : tab === 'session' ? 'sessions' : tab === 'order' ? 'orders' : tab
   const Page = cur[4]
   const isCatalog = tab === 'products' || tab === 'inventory'  // pages about the shop's own data, not site traffic: no dates, device or traffic filters
-  const showEventFreshness = !isCatalog && tab !== 'prices' && tab !== 'procurement' && tab !== 'realtime' && tab !== 'gmc'
+  const showEventFreshness = !isCatalog && tab !== 'prices' && tab !== 'procurement' && tab !== 'realtime' && tab !== 'gmc' && tab !== 'ingredients'
   const dateless = tab === 'loyalty' || tab === 'audiences'
   // pages built on people or campaigns (not on visits) cannot be narrowed by device
   // the pages that show revenue and orders can count only paid sales
   const salesApplies = ['home', 'performance', 'orders', 'basket', 'funnel', 'flow'].includes(tab)
-  const deviceApplies = !isCatalog && !['campaigns', 'cohorts', 'users', 'audiences', 'loyalty', 'realtime', 'meta', 'gmc', 'exclusions', 'data', 'dictionary', 'person'].includes(tab)
+  const deviceApplies = !isCatalog && !['ingredients', 'campaigns', 'cohorts', 'users', 'audiences', 'loyalty', 'realtime', 'meta', 'gmc', 'exclusions', 'data', 'dictionary', 'person'].includes(tab)
   const noDates = isCatalog || dateless || ['realtime', 'exclusions', 'data', 'dictionary', 'person', 'session', 'order'].includes(tab)
   const job = meta?.job
   const c = meta?.counts

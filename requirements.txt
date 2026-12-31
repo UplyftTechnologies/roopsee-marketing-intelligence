@@ -12,3 +12,7 @@ pytz==2026.6
 scrapling[fetchers]==0.5.1
 # Excel downloads on the Inventory page
 openpyxl==3.1.5
+# Ingredient Intelligence: product picture checks and reading the text in them
+rapidocr==3.10.1
+onnxruntime==1.32.0
+Pillow==13.0.0

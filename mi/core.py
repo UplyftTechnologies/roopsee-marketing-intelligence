@@ -34,6 +34,8 @@ async def lifespan(app: FastAPI):
         prices.price_init(CON)
         from . import sourcing  # Source MRP / Sourcing price pp per product (user data, never dropped by a rebuild)
         sourcing.init(CON)
+        from . import ingredients  # hand-made ingredient merges and the imported chip workbook (never dropped by a rebuild)
+        ingredients.init(CON)
     yield
     CON.close()
 
