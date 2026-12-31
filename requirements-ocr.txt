@@ -1,0 +1,6 @@
+# Optional: the picture checks on Ingredient Intelligence > Images & text. The dashboard runs without these.
+# Install:  .venv/bin/python -m pip install -r requirements-ocr.txt      (Windows: .venv\Scripts\python)
+rapidocr==3.10.1
+onnxruntime==1.32.0
+opencv-python-headless==5.1.0.95
+Pillow==13.0.0

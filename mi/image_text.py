@@ -7,7 +7,6 @@ import logging
 import threading
 
 import numpy as np
-from PIL import Image
 
 from . import image_store
 
@@ -26,6 +25,8 @@ def engine():
 
 
 def read(data: bytes) -> dict:
+    from PIL import Image  # optional library (requirements-ocr.txt)
+
     with Image.open(io.BytesIO(data)) as im:
         im = im.convert("RGBA")
         im = Image.alpha_composite(Image.new("RGBA", im.size, (255, 255, 255, 255)), im).convert("RGB")

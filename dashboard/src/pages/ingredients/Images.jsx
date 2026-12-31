@@ -22,11 +22,13 @@ function Jobs({ jobs, reload }) {
   return (
     <div className="ing-jobs">
       {JOBS.map(([job, label]) => {
-        const { running: busy, done, total, message } = jobs[job]
+        const { running: busy, done, total, message, install } = jobs[job]
         return (
           <div key={job} className="ing-job">
-            <button type="button" className="btn small" disabled={busy} onClick={() => start(job)}>{label}</button>
-            {busy
+            <button type="button" className="btn small" disabled={busy || Boolean(install)} onClick={() => start(job)}>{label}</button>
+            {install
+              ? <span className="muted">Not set up on this computer. To enable: <code>{install}</code></span>
+              : busy
               ? <span role="status"><progress value={done} max={total || 1} aria-label={label} /> <span className="muted">{total ? `${Math.floor((done / total) * 100)}% · ${num(done)} of ${num(total)}` : 'Starting…'}</span></span>
               : <span className="muted" role="status">{message === 'finished' ? `Last run: ${num(done)} new` : message}</span>}
           </div>

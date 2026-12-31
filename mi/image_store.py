@@ -4,8 +4,10 @@ Results live in data/images.sqlite (not the DuckDB file), so the scripts can run
 Copies are kept in data/product_images/. Pictures are only downloaded (GET); nothing is uploaded or written to Supabase.
 """
 import hashlib
+import importlib.util
 import re
 import sqlite3
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -23,6 +25,15 @@ PAUSE = 0.3          # seconds between two requests to the same server
 GIVE_UP = 8          # refusals in a row before a server is left alone for this run
 AGENT = "Mozilla/5.0 (compatible; RoopseeImageCheck/1.0)"
 JOBS = ("quality", "text")
+NEEDS = {"quality": ("cv2", "PIL"), "text": ("rapidocr", "onnxruntime", "PIL")}  # optional: requirements-ocr.txt
+
+
+def install_hint(job: str) -> str | None:
+    """The command that installs what this check needs, or None when it is all there."""
+    if all(importlib.util.find_spec(name) for name in NEEDS[job]):
+        return None
+    python = ".venv\\Scripts\\python" if sys.platform == "win32" else ".venv/bin/python"
+    return f"{python} -m pip install -r requirements-ocr.txt"
 
 
 def connect() -> sqlite3.Connection:

@@ -334,7 +334,7 @@ def _job_states(con) -> dict:
         row = con.execute("SELECT * FROM jobs WHERE name = ?", [name]).fetchone()
         process = _PROCESSES.get(name)
         failed = process is not None and process.poll() not in (None, 0)
-        out[name] = {"running": _running(name, row), "done": row["done"] if row else 0, "total": row["total"] if row else 0,
+        out[name] = {"install": image_store.install_hint(name), "running": _running(name, row), "done": row["done"] if row else 0, "total": row["total"] if row else 0,
                      "message": f"Stopped with an error. See data/image_{name}.log" if failed else row["message"] if row else ""}
     return out
 
@@ -376,6 +376,9 @@ def images_report():
 def images_run(job: str, redo: bool = False):
     if job not in image_store.JOBS:
         raise HTTPException(400, "Unknown job")
+    hint = image_store.install_hint(job)
+    if hint:
+        raise HTTPException(409, f"This computer does not have the picture libraries. Install them with: {hint}")
     con = image_store.connect()
     try:
         if _job_states(con)[job]["running"]:

@@ -1,11 +1,10 @@
 """Offline checks for Ingredient Intelligence: ingredient names, chip text (compared with the website's own code) and picture flags."""
+import importlib.util
 import io
 import json
 import shutil
 import subprocess
 import unittest
-
-from PIL import Image, ImageDraw, ImageFilter
 
 from mi import chips, image_quality, image_store
 from mi import ingredient_names as names
@@ -79,6 +78,8 @@ class Chips(unittest.TestCase):
 
 
 def picture(size=(1000, 1000), blur=0):
+    from PIL import Image, ImageDraw, ImageFilter
+
     im = Image.new("RGB", size, "white")
     draw = ImageDraw.Draw(im)
     for x in range(size[0] // 4, size[0] * 3 // 4, 12):
@@ -90,6 +91,7 @@ def picture(size=(1000, 1000), blur=0):
     return out.getvalue()
 
 
+@unittest.skipIf(image_store.install_hint("quality"), "needs the optional picture libraries (requirements-ocr.txt)")
 class Pictures(unittest.TestCase):
     def flags(self, data):
         return image_quality.flags({"status": "ok", **image_quality.measure(data)})

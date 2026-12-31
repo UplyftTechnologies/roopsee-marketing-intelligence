@@ -163,7 +163,14 @@ shows one section at a time (worked out from the category and type: `section()` 
 Chips are imported from `roopsee/skinmeta/Roopsee_PDP_Catalog_Enriched checked.xlsx` when that folder is there; otherwise, or after the workbook changes, use
 **Import PDP workbook** on Product view. `mi/chips.py` copies the website's chip text rules; `tests/test_ingredients.py` compares the two.
 
-The picture checks run from the buttons on Images & text, or from a terminal (they can be stopped and run again; only new pictures are done):
+The picture checks need extra libraries that the dashboard itself does not (there is no `onnxruntime` for some computers, for example Intel Macs on Python 3.14).
+Install them once on the computer that runs the checks:
+
+```bash
+.venv/bin/python -m pip install -r requirements-ocr.txt
+```
+
+They run from the buttons on Images & text, or from a terminal (they can be stopped and run again; only new pictures are done):
 
 ```bash
 .venv/bin/python -m mi.image_quality      # measure every product picture   (--limit N, --redo)

@@ -4,9 +4,7 @@ Each picture is measured once; the limits below turn the measurements into flags
 """
 import io
 
-import cv2
 import numpy as np
-from PIL import Image
 
 from . import image_store
 
@@ -24,6 +22,9 @@ FLAG_LABELS = {
 
 
 def measure(data: bytes) -> dict:
+    import cv2  # optional libraries (requirements-ocr.txt): the dashboard must start without them
+    from PIL import Image
+
     with Image.open(io.BytesIO(data)) as im:
         width, height = im.size
         if im.mode in ("RGBA", "LA", "P"):  # see-through parts are shown on white
