@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, num, useApi, useFilters } from '../../api'
-import { Card, Loading } from '../../ui'
+import { Card, CopyBtn, Loading } from '../../ui'
 import { POSITIONS, ProductLink, Thumb } from './model'
+import Viewer, { cleanText } from './Viewer'
 
 const readFile = (file) => new Promise((resolve, reject) => {
   const reader = new FileReader()
@@ -34,10 +35,32 @@ export function WorkbookUpload({ workbook }) {
   )
 }
 
+function PictureTexts({ pictures, openViewer }) {
+  const texts = pictures.map((x) => cleanText(x.text))
+  const all = texts.map((t, i) => t && `Picture ${i + 1}\n${t}`).filter(Boolean).join('\n\n')
+  const found = texts.filter(Boolean).length
+  const waiting = pictures.filter((x) => x.status === 'not read').length
+  return (
+    <Card title="Text in pictures" sub={`Text found in ${found} of ${pictures.length} pictures${waiting ? ` · ${waiting} not read yet` : ''}. Shown as the software read it, so check it against the picture. Click a picture to enlarge it.`}
+      right={all ? <CopyBtn getText={() => all} /> : null}>
+      {!pictures.length && <p className="muted">No pictures on the product sheet.</p>}
+      <div className="ing-texts">
+        {pictures.map((x, i) => (
+          <div key={x.url}>
+            <button type="button" aria-label={`Enlarge picture ${i + 1}`} onClick={() => openViewer(i)}><img src={x.url} alt="" loading="lazy" referrerPolicy="no-referrer" /></button>
+            {texts[i] ? <pre>{texts[i]}</pre> : <p className="muted">{x.status === 'not read' ? 'Not read yet.' : x.status === 'ok' ? 'No text found in this picture.' : 'Could not be read.'}</p>}
+          </div>
+        ))}
+      </div>
+    </Card>
+  )
+}
+
 function Detail({ data, product, openIngredient }) {
   const state = useApi('/ingredients/product', { product_id: product.id }, { scoped: false })
   const [open, setOpen] = useState(null)  // the tapped chip
   const [ingredient, setIngredient] = useState(null)
+  const [viewing, setViewing] = useState(null)  // index of the picture in the viewer
   useEffect(() => {
     const close = (e) => e.key === 'Escape' && setOpen(null)
     document.addEventListener('keydown', close)
@@ -46,11 +69,11 @@ function Detail({ data, product, openIngredient }) {
   const mine = Object.entries(product.ings).sort((a, b) => a[1][0] - b[1][0])
   const info = ingredient && data.ingredients[ingredient]
   return (
-    <Loading state={state}>{({ images, full_list: full, content }) => (
+    <Loading state={state}>{({ images, pictures, full_list: full, content }) => (
       <>
         <Card title={product.name} sub={[product.brand, product.category, product.type, product.id].filter(Boolean).join(' · ')}>
           <div className="ing-gallery">
-            {images.map((url) => <a key={url} href={url} target="_blank" rel="noreferrer"><img src={url} alt="" loading="lazy" referrerPolicy="no-referrer" /></a>)}
+            {images.map((url, i) => <button type="button" key={url} aria-label={`Enlarge picture ${i + 1}`} onClick={() => setViewing(i)}><img src={url} alt="" loading="lazy" referrerPolicy="no-referrer" /></button>)}
             {!images.length && <span className="muted">No pictures on the product sheet.</span>}
           </div>
         </Card>
@@ -113,6 +136,9 @@ function Detail({ data, product, openIngredient }) {
             {full.length > 0 && <details className="ing-decoder"><summary>Full list as written ({full.length})</summary><p>{full.join(', ')}</p></details>}
           </div>
         </Card>
+
+        <PictureTexts pictures={pictures} openViewer={setViewing} />
+        {viewing !== null && <Viewer title={product.name} pictures={pictures} index={viewing} setIndex={setViewing} onClose={() => setViewing(null)} />}
       </>
     )}</Loading>
   )

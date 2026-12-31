@@ -8,6 +8,25 @@ const EMPTY = { search: '', brand: '', category: '', type: '', skin: '', concern
 const distinct = (values) => [...new Set(values.filter(Boolean))].sort((a, b) => a.localeCompare(b))
 const plain = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, '')
 
+export const SECTIONS = ['Skincare', 'Makeup', 'Hair']
+
+/** The page's data narrowed to one section: its products, the ingredients they use (counted again), and their gaps. */
+export function inSection(data, section) {
+  const products = data.products.filter((p) => p.section === section)
+  const ids = new Set(products.map((p) => p.id))
+  const ingredients = {}
+  products.forEach((p) => Object.keys(p.ings).forEach((key) => {
+    ingredients[key] ||= { ...data.ingredients[key], products: 0 }
+    ingredients[key].products += 1
+  }))
+  const names = new Set(Object.values(ingredients).map((i) => i.name))
+  return {
+    ...data, products, ingredients,
+    gaps: data.gaps.filter((g) => ids.has(g.product_id)),
+    similar: data.similar.filter((x) => names.has(x.from) || names.has(x.into)),
+  }
+}
+
 /** The products and ingredients left after the filters, with each ingredient's totals over those products. */
 export function useSlice(data) {
   const [filters, setFilters] = usePersisted('ing.filters', EMPTY)

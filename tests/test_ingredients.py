@@ -10,7 +10,7 @@ from PIL import Image, ImageDraw, ImageFilter
 from mi import chips, image_quality, image_store
 from mi import ingredient_names as names
 from mi.config import ROOT
-from mi.ingredients import product_ingredients
+from mi.ingredients import product_ingredients, section
 
 WEBSITE = ROOT.parent.parent / "roopsee" / "skinmeta" / "frontend" / "src" / "pages" / "productpage" / "pdpContent.js"
 
@@ -43,6 +43,16 @@ class Names(unittest.TestCase):
         self.assertEqual((found["niacinamide"]["position"], found["niacinamide"]["percent"], found["niacinamide"]["listed"]), ("primary", "5%", True))
         self.assertEqual(found["glycerin"]["position"], "secondary")
         self.assertEqual(found["water"]["position"], "full")
+
+
+class Sections(unittest.TestCase):
+    def test_category_and_type_decide_the_section(self):
+        for category, kind, expected in [
+            ("Face", "Serum", "Skincare"), ("Face", "Kit", "Skincare"), ("Face", "Foundation", "Makeup"), ("Face", "BB cream", "Makeup"),
+            ("Body", "Body Wash", "Skincare"), ("Eye", "Eye Cream", "Skincare"), ("Eye", "Kajal", "Makeup"),
+            ("Lip", "Lip mask", "Skincare"), ("Lip", "Lipstick", "Makeup"), ("Hair", "Shampoo", "Hair"), (None, None, "Skincare"),
+        ]:
+            self.assertEqual(section(category, kind), expected, (category, kind))
 
 
 class Chips(unittest.TestCase):

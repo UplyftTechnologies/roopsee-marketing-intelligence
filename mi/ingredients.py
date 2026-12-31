@@ -32,6 +32,20 @@ MAX_WORKBOOK = 8_000_000
 POSITIONS = ("primary", "secondary", "full")
 
 
+MAKEUP_FACE = {"bb cream", "blush", "concealer", "face powder", "foundation"}
+CARE_LIP_EYE = {"lip mask", "lip balm", "eye cream"}  # lip and eye products that are care, not makeup
+
+
+def section(category: str | None, kind: str | None) -> str:
+    """Skincare, Makeup or Hair: the product sheet has no such column, so it comes from the category and type."""
+    category, kind = (category or "").strip().lower(), (kind or "").strip().lower()
+    if category == "hair":
+        return "Hair"
+    if category in ("lip", "eye"):
+        return "Skincare" if kind in CARE_LIP_EYE else "Makeup"
+    return "Makeup" if category == "face" and kind in MAKEUP_FACE else "Skincare"
+
+
 def init(con) -> None:
     for ddl in DDL:
         con.execute(ddl)
@@ -201,6 +215,7 @@ def ingredients_all(date_from: str | None = None, date_to: str | None = None, in
         images = image_store.image_urls(p["images"])
         products.append({
             "id": pid, "name": p["name"], "brand": p["brand"], "category": p["category"], "type": p["type"], "price": p["price"],
+            "section": section(p["category"], p["type"]),
             "image": images[0] if images else None, "images": len(images), "has_chips": bool(content),
             "skin_types": _words(p["skin_type"]), "concerns": _words(p["skin_concern"]) or _words((content or {}).get("concerns")),
             "ings": {k: [POSITIONS.index(v["position"]), v["percent"]] for k, v in found.items()},
@@ -218,6 +233,16 @@ def ingredients_all(date_from: str | None = None, date_to: str | None = None, in
             "similar": _similar(ingredients), "merges": merged, "workbook": book[0] if book else None}
 
 
+def _picture_texts(urls: list[str]) -> list[dict]:
+    """What has been read from each picture so far. status: ok (text may be empty), broken, refused or not read."""
+    con = image_store.connect()
+    try:
+        found = {u: con.execute("SELECT status, note, text FROM texts WHERE url = ?", [u]).fetchone() for u in urls}
+    finally:
+        con.close()
+    return [{"url": u, "status": r["status"] if r else "not read", "note": r["note"] if r else None, "text": (r["text"] or "") if r else ""} for u, r in found.items()]
+
+
 @app.get("/api/ingredients/product")
 def ingredients_product(product_id: str):
     product = next((p for p in _catalog() if p["product_id"] == product_id), None)
@@ -225,7 +250,8 @@ def ingredients_product(product_id: str):
         raise HTTPException(404, "Product not found")
     content = _chip_content().get(product_id)
     full = names.split(product["ingredients"])
-    body = {"id": product_id, "images": image_store.image_urls(product["images"]), "full_list": full, "content": None}
+    urls = image_store.image_urls(product["images"])
+    body = {"id": product_id, "images": urls, "pictures": _picture_texts(urls), "full_list": full, "content": None}
     if content:
         body["content"] = {
             "groups": chips.page_chips(content),

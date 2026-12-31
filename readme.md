@@ -149,7 +149,8 @@ Brand Sourcing column is keyed by brand: the value goes to every product of that
 
 ## Ingredient Intelligence (Catalog & pricing → Ingredient Intelligence)
 
-Every ingredient and product in one place, built from the product sheet (the last **Refresh**) and the PDP catalog workbook.
+Every ingredient and product in one place, built from the product sheet (the last **Refresh**) and the PDP catalog workbook. The **Skincare / Makeup / Hair** switch above the tabs
+shows one section at a time (worked out from the category and type: `section()` in `mi/ingredients.py`). Product view also lists the text read from each of the product's pictures.
 
 | Tab | What it shows |
 |---|---|
