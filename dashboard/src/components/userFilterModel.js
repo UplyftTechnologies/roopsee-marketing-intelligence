@@ -25,7 +25,7 @@ const SWITCH = Object.fromEntries([...DID, ...REVISITS, ...CONTACT, ...INTERESTS
 export const LISTS = {
   segment: 'Journey stage', account: 'Account', concern: 'Skin concern', age: 'Age', gender: 'Gender', skin: 'Skin type',
   channel: 'First seen via', campaign: 'First campaign', placement: 'Ad placement', state: 'State', city: 'City', device: 'Device',
-  lastseen: 'Last seen', visits: 'Visit pattern', quiz: 'Skin quiz', interest: 'Interest', price: 'Price range', behaviour: 'Behaviour',
+  lastseen: 'Last seen', visits: 'Visit pattern', cameback: 'Came back after', quiz: 'Skin quiz', interest: 'Interest', price: 'Price range', behaviour: 'Behaviour',
 }
 export const RANGES = [['sessions', 'Visits'], ['carts', 'Visits with a cart'], ['checkouts', 'Visits with checkout'], ['orders', 'Orders'], ['revenue', 'Revenue (₹)']]
 export const DATES = [['first_seen', 'First seen between'], ['last_seen', 'Last seen between']]

@@ -195,6 +195,11 @@ def user_facets(date_from: str | None = None, date_to: str | None = None, includ
         w, a = base(name, dated)
         got = one(f"SELECT {', '.join(f'count(*) FILTER (WHERE {sql}) AS {k}' for k, (_, sql) in choices.items())} FROM users_360 WHERE {w}", a)
         out[name] = [{"value": k, "label": label, "n": got[k]} for k, (label, _) in choices.items()]
+    out["cameback"] = []
+    if F.have("user_returns"):
+        w, a = base("cameback")
+        got = {r["bucket"]: r["n"] for r in q(f"SELECT bucket, count(*) AS n FROM user_returns WHERE person_key IN (SELECT person_key FROM users_360 WHERE {w}) GROUP BY 1", a)}
+        out["cameback"] = [{"value": k, "label": label, "n": got.get(k, 0)} for k, label in F.CAME_BACK.items()]
     for name, col in F.COLUMNS.items():
         w, a = base(name)
         out[name] = _facet(f"SELECT coalesce(nullif({col}::VARCHAR, ''), '{F.UNKNOWN}') AS value, count(*) AS n FROM users_360 WHERE {w} GROUP BY 1 ORDER BY n DESC, 1 LIMIT 300", a, chosen.get(name))

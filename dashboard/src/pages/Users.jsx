@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
-import { dt, inr, num, useApi, useFilters, usePageOffset, usePersisted } from '../api'
+import { dt, inr, num, pct, useApi, useFilters, usePageOffset, usePersisted } from '../api'
 import { Badge, Card, Chips, ExportBtn, Loading, Pager, Search, Table, nextSort } from '../ui'
 import BulkExclude from '../components/BulkExclude'
 import ShareLink from '../components/ShareLink'
 import UserFilters from '../components/UserFilters'
-import { addFilter, applyView, isView, labelFilter, tagsOf, upgrade } from '../components/userFilterModel'
+import { addFilter, applyView, isView, labelFilter, put, tagsOf, upgrade } from '../components/userFilterModel'
 import '../components/filters.css'
 import { UntrackedNote } from '../components/RevenueNotes'
 
@@ -34,6 +34,8 @@ export default function Users() {
   const s = useApi('/users', { ...filters, offset })
   useEffect(() => { setSel(new Set()) }, [search, narrow, only, sort, limit])
   const tags = tagsOf(chosen, facets.data)
+  const cameBack = facets.data?.cameback || []
+  const cameBackTotal = cameBack.reduce((n, o) => n + o.n, 0)
   const nFilters = tags.length
   const clearAll = () => { change({}); setSearch(''); setOnly('counted') }
   const pick = (patch) => (e) => { e.stopPropagation(); change((x) => addFilter(x, patch)) }  // a label in the table narrows to it
@@ -60,6 +62,19 @@ export default function Users() {
           </button>
         ))}
       </div>
+      {cameBack.length > 0 && (
+        <div className="chip-row uf-views" role="group" aria-label="Came back after">
+          <span className="muted" style={{ fontSize: 12 }} title="How long a person took to come back the first time, from the end of their first visit to the start of the next. A new visit starts after 30 idle minutes. Uses their whole history, not only the dates at the top.">Came back after</span>
+          {cameBack.map((o) => {
+            const on = chosen.cameback?.includes(o.value)
+            return (
+              <button key={o.value} type="button" className={`chip ${on ? 'on' : ''}`} aria-pressed={!!on} onClick={() => change((x) => put(x, 'cameback', on ? null : [o.value]))}>
+                {o.label} ({num(o.n)}{cameBackTotal ? ` · ${pct(o.n / cameBackTotal, 0)}` : ''})
+              </button>
+            )
+          })}
+        </div>
+      )}
       {nFilters > 0 && (
         <div className="chip-row" role="status" aria-label="Active filters">
           <span className="muted" style={{ fontSize: 12 }}>Showing people with</span>

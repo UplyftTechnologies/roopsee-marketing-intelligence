@@ -18,6 +18,7 @@ from fastapi import HTTPException
 
 from . import deeper_defs as D
 from .core import q
+from .visit_flags import RETURN_BUCKETS
 
 UNKNOWN = "__none"
 # filter -> users_360 column; "Not known" (__none) matches an empty value
@@ -29,6 +30,7 @@ RANGES = {"sessions": "sessions", "carts": "cart_sessions", "checkouts": "checko
 DATES = {"first_seen": "timezone('Asia/Kolkata', first_seen)::DATE", "last_seen": "timezone('Asia/Kolkata', last_seen)::DATE"}
 QUIZ = ("completed", "unfinished", "never")
 APP = "app"
+CAME_BACK = {key: label for key, label, _ in RETURN_BUCKETS}
 ACCOUNT = {"registered": "coalesce(is_registered, false)", "anonymous": "NOT coalesce(is_registered, false)"}
 VISITS = {"once": "coalesce(sessions, 0) <= 1", "returned": "coalesce(sessions, 0) >= 2"}
 LAST_SEEN = {"week": "<= 7", "month": "BETWEEN 8 AND 30", "older": "> 30"}  # days before the latest day of data
@@ -71,7 +73,7 @@ def parse(raw: str | None) -> dict:
         assert isinstance(got, dict)
     except (ValueError, AssertionError):
         raise HTTPException(400, "filters must be a JSON object")
-    known = {"quiz", "device", "pincode", "placement", "has", "lacks", "match", "account", "visits", "lastseen", "event", *COLUMNS, *LABEL_GROUPS, *RANGES, *DATES}
+    known = {"quiz", "device", "pincode", "placement", "has", "lacks", "match", "account", "visits", "cameback", "lastseen", "event", *COLUMNS, *LABEL_GROUPS, *RANGES, *DATES}
     bad = sorted(set(got) - known)
     if bad:
         raise HTTPException(400, f"unknown filter: {', '.join(bad)}")
@@ -169,6 +171,13 @@ def conditions(filters: dict, include_excluded: bool = False) -> tuple[str, list
             out.append(" OR ".join(ACCOUNT[x] for x in _chosen(name, v, ACCOUNT)))
         elif name == "visits":
             out.append(" OR ".join(VISITS[x] for x in _chosen(name, v, VISITS)))
+        elif name == "cameback":
+            values = _chosen(name, v, CAME_BACK)
+            if not have("user_returns"):
+                out.append("FALSE")
+                continue
+            out.append(f"person_key IN (SELECT person_key FROM user_returns WHERE bucket IN ({_marks(values)}))")
+            args += values
         elif name == "lastseen":
             out.append(" OR ".join(last_seen_condition(x) for x in _chosen(name, v, LAST_SEEN)))
         elif name == "event":

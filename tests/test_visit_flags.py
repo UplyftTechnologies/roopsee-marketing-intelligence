@@ -84,6 +84,24 @@ class CameBack(unittest.TestCase):
         self.assertEqual(flagged(con, "f_after_delivery"), set())
 
 
+class CameBackAfter(unittest.TestCase):
+    def test_the_first_return_is_put_in_its_bucket(self):
+        # (person, second visit's time; the first visit ends 2026-12-01 10:00)
+        cases = {"quick": ("2026-12-01 10:45", "under_6h"), "six": ("2026-12-01 16:00", "6h_to_24h"), "day": ("2026-12-02 10:00", "1d_to_3d"),
+                 "three": ("2026-12-04 10:00", "3d_to_7d"), "week": ("2026-12-08 10:00", "over_7d")}
+        events = [(f"{p}{i}", at, "page_view", "/") for p, (back, _) in cases.items() for i, at in ((1, "2026-12-01 10:00"), (2, back))]
+        events.append(("quick3", "2026-12-20 10:00", "page_view", "/"))  # a later return does not change the first
+        sessions = [(e[0], None, e[0].rstrip("123")) for e in events]
+        con = build(events, sessions)
+        self.assertEqual(dict(con.execute("SELECT person_key, bucket FROM user_returns").fetchall()), {p: b for p, (_, b) in cases.items()})
+
+    def test_one_session_id_counts_and_a_new_id_within_30_minutes_does_not(self):
+        con = build([("long", "2026-12-01 10:00", "page_view", "/"), ("long", "2026-12-03 10:00", "page_view", "/"),
+                     ("a", "2026-12-01 10:00", "page_view", "/"), ("b", "2026-12-01 10:10", "page_view", "/")],
+                    [("long", None, "v"), ("a", None, "w"), ("b", None, "w")])
+        self.assertEqual(con.execute("SELECT person_key, bucket FROM user_returns").fetchall(), [("v", "1d_to_3d")])
+
+
 class Tracking(unittest.TestCase):
     def test_tracking_and_tracking_link(self):
         con = build([("link", "2026-12-01 10:00", "page_view", "/tracking/abc"),
@@ -122,6 +140,9 @@ class OutOfStock(unittest.TestCase):
 class Upgrade(unittest.TestCase):
     def test_tables_are_made_for_data_built_before_them(self):
         con = build([("s", "2026-12-01 10:00", "page_view", "/")], [("s", None, "s")])
+        con.execute("DROP TABLE user_returns;")
+        visit_flags.ensure(con)
+        self.assertEqual(con.execute("SELECT count(*) FROM user_returns").fetchone()[0], 0)
         con.execute("DROP TABLE session_flags; DROP TABLE stock_views;")
         visit_flags.ensure(con)
         self.assertEqual(con.execute("SELECT count(*) FROM session_flags").fetchone()[0], 1)
