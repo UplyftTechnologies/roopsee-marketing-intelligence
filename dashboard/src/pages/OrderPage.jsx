@@ -1,4 +1,4 @@
-import { dt, inr, num, tod, useApi, useFilters } from '../api'
+import { dt, inr, num, useApi, useFilters } from '../api'
 import { Badge, Card, Table } from '../ui'
 import { CopyBtn, Facts } from '../components/profile'
 import Icon from '../components/Icon'
@@ -60,14 +60,14 @@ export default function OrderPage() {
           </Card>
           <Card title="What happened, in order" sub="from the timestamps recorded on the order">
             {timeline.length === 0 ? <div className="empty">No timestamps recorded</div> : (
-              <div className="timeline">
+              <div className="timeline steps">
                 {timeline.map((e) => (
                   // The website saves an online order before it is paid, so on an unpaid one this time is the start of checkout
-                  <div key={e.label} className="tl-item key"><span className="tl-time">{dt(e.at)} <small>{tod(e.at)}</small></span><b>{!o.is_placed && e.label === 'Order placed' ? 'Checkout started' : e.label}</b> <span className="muted">{gap(e.at)}</span></div>
+                  <div key={e.label} className="tl-item key"><span className="tl-time">{dt(e.at)}</span><span><b>{!o.is_placed && e.label === 'Order placed' ? 'Checkout started' : e.label}</b> <span className="muted">{gap(e.at)}</span></span></div>
                 ))}
                 {!o.is_placed && (
                   // No time is recorded for the cancellation, so none is shown
-                  <div className="tl-item key"><span className="tl-time" /><b>{o.status === 'payment_pending' ? 'Waiting for payment' : 'Payment cancelled'}</b> <span className="muted">{o.payment_failed_reason}</span></div>
+                  <div className="tl-item key"><span className="tl-time" /><span><b>{o.status === 'payment_pending' ? 'Waiting for payment' : 'Payment cancelled'}</b> <span className="muted">{o.payment_failed_reason}</span></span></div>
                 )}
               </div>
             )}

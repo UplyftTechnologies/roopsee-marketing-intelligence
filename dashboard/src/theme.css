@@ -213,6 +213,8 @@ tr.click:hover td { background: var(--hover); }
 .tl-tools { display: flex; gap: 14px; align-items: center; margin-bottom: 8px; font-size: 12.5px; flex-wrap: wrap; }
 .tl-time { display: inline-block; min-width: 128px; font-variant-numeric: tabular-nums; color: var(--text-secondary); font-size: 12px; }
 .tl-time small { color: var(--text-muted); margin-left: 4px; }
+/* Order page steps: times and names in two columns, so a step with no time still lines up */
+.timeline.steps .tl-item { display: grid; grid-template-columns: 112px minmax(0, 1fr); column-gap: 14px; align-items: baseline; }
 .facts { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 6px 12px; font-size: 13px; margin: 0; }
 .facts dt { color: var(--text-muted); } .facts dd { margin: 0; word-break: break-word; }
 @media (max-width: 700px) { .sess-head { grid-template-columns: minmax(0, 1fr) 24px; } .sess-head .sess-mid, .sess-head .sess-meta { grid-column: 1 / -1; } .tl-time { min-width: 0; display: block; } }
